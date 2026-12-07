@@ -1,0 +1,220 @@
+"""Teacher-forced next-byte training with exact Bernoulli scores."""
+
+import math
+from dataclasses import dataclass
+from typing import Literal
+
+import torch
+from torch import Tensor, nn
+
+Backend = Literal["torch", "triton"]
+
+
+@dataclass(frozen=True)
+class BatchEstimate:
+    """Estimated mean-objective gradients and rollout statistics."""
+
+    gradients: dict[str, Tensor]
+    loss: float
+    mean_hamming: float | None
+    timeouts: int
+    predictions: int
+    matrix_draws: int
+
+
+class RRT(nn.Module):
+    """Trainable logit tensors, tied across time and inner iterations."""
+
+    bit_weights: Tensor
+    bit_counts: Tensor
+
+    def __init__(self, width: int, *, stop: int = 0) -> None:
+        super().__init__()
+        if not 1 <= width <= 1024:
+            raise ValueError("width must be between 1 and 1024")
+        if not 0 <= stop <= 255:
+            raise ValueError("stop must be a byte (0–255)")
+        self.width = width
+        self.stop = stop
+        self.logits = nn.ParameterDict({
+            name: nn.Parameter(torch.zeros(shape))
+            for name, shape in {
+                "S0": (width, 8),
+                "A": (width, width, 8),
+                "b": (width, 8),
+                "c": (width, 8),
+                "u": (width, 8),
+                "v": (width, 8),
+            }.items()
+        })
+        self.register_buffer("bit_weights", 1 << torch.arange(8, dtype=torch.int32))
+        self.register_buffer(
+            "bit_counts", torch.tensor([byte.bit_count() for byte in range(256)], dtype=torch.int32)
+        )
+        if stop == 0:
+            self._initialize_stop_clock()
+
+    @torch.no_grad()
+    def _initialize_stop_clock(self) -> None:
+        # Start near a one-update clock: the stop row reads the last state
+        # byte, the input can make it nonzero, and each matrix tends to clear it.
+        bias = math.log(256 * self.width)
+        self.logits["u"].fill_(-bias)
+        self.logits["u"][-1, 0] = bias
+        self.logits["S0"][-1].fill_(-bias)
+        self.logits["b"][-1].fill_(-bias)
+        self.logits["b"][-1, 0] = bias
+        self.logits["c"][-1].fill_(-bias)
+        self.logits["A"][-1].fill_(-bias)
+
+    @torch.no_grad()
+    def estimate(
+        self,
+        sequences: Tensor,
+        *,
+        max_updates: int,
+        generator: torch.Generator,
+        backend: Backend = "torch",
+        matrix_seed: int = 0,
+        feedback: bool = False,
+        timeout_penalty: float = 1.0,
+    ) -> BatchEstimate:
+        """Estimate gradients for a uint8 batch of teacher-forced sequences."""
+        if sequences.ndim != 2 or sequences.size(0) < 1 or sequences.size(1) < 2:
+            raise ValueError("sequences must have shape (batch > 0, sequence_length >= 2)")
+        if sequences.dtype != torch.uint8 or sequences.device != self.logits["S0"].device:
+            raise ValueError("sequences must be uint8 on the same device as the model")
+        if max_updates < 0 or not math.isfinite(timeout_penalty) or timeout_penalty <= 0:
+            raise ValueError("max_updates must be nonnegative and timeout_penalty positive")
+        if backend not in ("torch", "triton"):
+            raise ValueError(f"unknown backend: {backend}")
+        if backend == "triton" and sequences.device.type != "cuda":
+            raise ValueError("the Triton backend requires a CUDA device")
+        batch_size, length = sequences.shape
+        probabilities = {name: logit.sigmoid() for name, logit in self.logits.items()}
+        scores = {
+            name: torch.zeros((batch_size, *p.shape), dtype=p.dtype, device=p.device)
+            for name, p in probabilities.items()
+        }
+        gradients = {name: torch.zeros_like(p) for name, p in probabilities.items()}
+        alive = torch.ones(batch_size, dtype=torch.bool, device=sequences.device)
+        reward = torch.zeros(batch_size, dtype=torch.int32, device=sequences.device)
+        total_cost = torch.zeros(batch_size, device=sequences.device)
+        hamming_sum = torch.zeros((), dtype=torch.int64, device=sequences.device)
+        predictions = torch.zeros_like(hamming_sum)
+        matrix_draws = torch.zeros_like(hamming_sum)
+        state = self._draw(probabilities["S0"], scores["S0"], alive, generator)
+
+        for step in range(length - 1):
+            if not bool(alive.any()):
+                break
+            input_byte = sequences[:, step].to(torch.int32)
+            b, c, u, v = (
+                self._draw(probabilities[name], scores[name], alive, generator) for name in "bcuv"
+            )
+            injected = (state + b * input_byte[:, None] + c * reward[:, None]) & 255
+            state = torch.where(alive[:, None], injected, state)
+            active = alive & (_row_times_state(u, state) != self.stop)
+            for iteration in range(max_updates):
+                if not bool(active.any()):
+                    break
+                matrix_draws += active.sum()
+                seed = (matrix_seed + step * max_updates + iteration) % (1 << 63)
+                state = self._update(
+                    probabilities["A"], state, active, scores["A"], generator, backend, seed
+                )
+                active = active & (_row_times_state(u, state) != self.stop)
+
+            completed = alive & ~active
+            output = _row_times_state(v, state)
+            distance = self.bit_counts[(output ^ sequences[:, step + 1]).to(torch.int64)]
+            missing_byte_cost = 8 * (length - 1 - step) + timeout_penalty
+            cost = distance * completed + missing_byte_cost * active
+            total_cost += cost
+            hamming_sum += (distance * completed).sum()
+            predictions += completed.sum()
+            _accumulate_gradients(gradients, scores, cost)
+            if feedback:
+                reward = (8 - distance) * completed
+            alive = completed
+
+        prediction_count = int(predictions.item())
+        return BatchEstimate(
+            gradients={name: value / batch_size for name, value in gradients.items()},
+            loss=float(total_cost.mean().item()),
+            mean_hamming=float(hamming_sum.item()) / prediction_count if prediction_count else None,
+            timeouts=int((~alive).sum().item()),
+            predictions=prediction_count,
+            matrix_draws=int(matrix_draws.item()),
+        )
+
+    def _draw(
+        self, p: Tensor, score: Tensor, active: Tensor, generator: torch.Generator
+    ) -> Tensor:
+        bits = torch.rand(score.shape, dtype=p.dtype, device=p.device, generator=generator) < p
+        mask = active.reshape((-1,) + (1,) * p.ndim)
+        score.add_((bits.to(p.dtype) - p) * mask)
+        return (bits * self.bit_weights).sum(dim=-1, dtype=torch.int32)
+
+    def _update(
+        self,
+        p: Tensor,
+        state: Tensor,
+        active: Tensor,
+        score: Tensor,
+        generator: torch.Generator,
+        backend: Backend,
+        seed: int,
+    ) -> Tensor:
+        if backend == "triton":
+            from ._triton import sample_matvec
+
+            return sample_matvec(p, state, active, score, seed)
+        matrix = self._draw(p, score, active, generator)
+        updated = (matrix * state[:, None, :]).sum(dim=-1, dtype=torch.int32) & 255
+        return torch.where(active[:, None], updated, state)
+
+
+def _row_times_state(row: Tensor, state: Tensor) -> Tensor:
+    return (row * state).sum(dim=-1, dtype=torch.int32) & 255
+
+
+def _accumulate_gradients(
+    gradients: dict[str, Tensor], scores: dict[str, Tensor], cost: Tensor
+) -> None:
+    # The mean of the other trajectories is independent of this one's draws.
+    # Include every trajectory, with a zero cost after timeout.
+    batch_size = cost.numel()
+    advantage = cost - (cost.sum() - cost) / (batch_size - 1) if batch_size > 1 else cost
+    for name, score in scores.items():
+        weight = advantage.reshape((-1,) + (1,) * (score.ndim - 1))
+        gradients[name].add_((weight * score).sum(dim=0))
+
+
+def train_batch(
+    model: RRT,
+    optimizer: torch.optim.Optimizer,
+    sequences: Tensor,
+    *,
+    max_updates: int,
+    generator: torch.Generator,
+    backend: Backend = "torch",
+    matrix_seed: int = 0,
+    feedback: bool = False,
+    timeout_penalty: float = 1.0,
+) -> BatchEstimate:
+    """Estimate the batch gradient, then take one descent step."""
+    estimate = model.estimate(
+        sequences,
+        max_updates=max_updates,
+        generator=generator,
+        backend=backend,
+        matrix_seed=matrix_seed,
+        feedback=feedback,
+        timeout_penalty=timeout_penalty,
+    )
+    optimizer.zero_grad(set_to_none=True)
+    for name, parameter in model.logits.items():
+        parameter.grad = estimate.gradients[name]
+    optimizer.step()
+    return estimate

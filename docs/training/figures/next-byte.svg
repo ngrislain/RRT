@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 304" width="100%"
+     role="img" aria-labelledby="title desc"
+     font-family="ui-sans-serif, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16">
+  <title id="title">The next input in training and generation</title>
+  <desc id="desc">A step reads hexadecimal 41 and emits hexadecimal 40. Teacher-forced
+    training measures one bit of error against the observed next byte, hexadecimal 42,
+    and consumes hexadecimal 42 at the next step. Free-running generation consumes
+    the emitted byte, hexadecimal 40, and has no target to score.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="878" height="302" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="32" y="45" fill="#0f172a" font-size="24" font-weight="700">Which byte enters the next step?</text>
+
+  <rect x="240" y="72" width="400" height="64" rx="8" fill="#f8fafc" stroke="#94a3b8"/>
+  <g fill="#0f172a" text-anchor="middle">
+    <text x="440" y="98" font-weight="700">Read 0x41 and emit 0x40</text>
+    <text x="440" y="120" fill="#475569">Carry state S₁ forward in both modes</text>
+  </g>
+
+  <g fill="none" stroke="#475569" stroke-width="1.6" stroke-linejoin="round" marker-end="url(#arrow)">
+    <path d="M440 136 V160 H232 V189"/>
+    <path d="M440 136 V160 H648 V189"/>
+  </g>
+
+  <rect x="56" y="192" width="352" height="84" rx="8" fill="#eff6ff" stroke="#2563eb"/>
+  <rect x="472" y="192" width="352" height="84" rx="8" fill="#f8fafc" stroke="#94a3b8"/>
+  <g fill="#0f172a" text-anchor="middle">
+    <text x="232" y="217" fill="#1e3a8a" font-size="18" font-weight="700">Teacher forcing</text>
+    <text x="232" y="241">Feed in observed byte 0x42</text>
+    <text x="232" y="262" fill="#475569" font-size="14">Compare 0x40 with 0x42: one wrong bit</text>
+    <text x="648" y="217" font-size="18" font-weight="700">Free-running generation</text>
+    <text x="648" y="241">Feed in emitted byte 0x40</text>
+    <text x="648" y="262" fill="#475569" font-size="14">No reference byte to score</text>
+  </g>
+</svg>

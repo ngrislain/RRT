@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 264" width="100%"
+     role="img" aria-labelledby="title desc"
+     font-family="ui-sans-serif, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16">
+  <title id="title">Loss assigned to each draw in a two-step rollout</title>
+  <desc id="desc">The initial-state draw and all first-step draws are weighted by the
+    sum of both losses. First-step draws include two matrices. The second step
+    halts immediately, draws no matrices, and its rows and columns are weighted only
+    by the second loss. Baselines are omitted.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="878" height="262" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="32" y="45" fill="#0f172a" font-size="24" font-weight="700">Which losses score each draw?</text>
+  <text x="32" y="72" fill="#475569">Example: two input steps, with the baselines omitted.</text>
+
+  <g fill="#f8fafc" stroke="#94a3b8">
+    <rect x="32" y="96" width="216" height="136" rx="8"/>
+    <rect x="296" y="96" width="252" height="136" rx="8"/>
+    <rect x="596" y="96" width="252" height="136" rx="8"/>
+  </g>
+  <g fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)">
+    <path d="M248 145 H293"/>
+    <path d="M548 145 H593"/>
+  </g>
+  <g fill="#0f172a">
+    <text x="48" y="124" font-size="18" font-weight="700">Initial state</text>
+    <text x="48" y="151">Draw S₀ once</text>
+    <text x="312" y="124" font-size="18" font-weight="700">Step 1</text>
+    <text x="312" y="151">Draw b₁, c₁, u₁, v₁</text>
+    <text x="312" y="174">Two matrix draws</text>
+    <text x="612" y="124" font-size="18" font-weight="700">Step 2</text>
+    <text x="612" y="151">Draw b₂, c₂, u₂, v₂</text>
+    <text x="612" y="174">No matrix draws</text>
+  </g>
+  <g fill="#1e3a8a" font-weight="700">
+    <text x="48" y="211">Score × (ℓ₁ + ℓ₂)</text>
+    <text x="312" y="211">Score × (ℓ₁ + ℓ₂)</text>
+    <text x="612" y="211">Score × ℓ₂</text>
+  </g>
+  <path d="M48 190 H232 M312 190 H532 M612 190 H832" stroke="#cbd5e1"/>
+</svg>

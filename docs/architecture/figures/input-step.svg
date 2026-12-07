@@ -1,0 +1,57 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 320" width="100%"
+     role="img" aria-labelledby="title desc"
+     font-family="ui-sans-serif, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16">
+  <title id="title">One RRT input step</title>
+  <desc id="desc">Add the weighted input byte and reward byte to the previous state. Test the
+    resulting state. When the test fails, draw the next matrix, multiply the state, and test again.
+    At the first success, carry the state to the next step and emit the output byte.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="878" height="318" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="32" y="46" fill="#0f172a" font-size="24" font-weight="700">One input step</text>
+
+  <g fill="#f8fafc" stroke="#94a3b8">
+    <rect x="32" y="76" width="168" height="44" rx="8"/>
+    <rect x="32" y="132" width="168" height="44" rx="8"/>
+    <rect x="32" y="188" width="168" height="44" rx="8"/>
+    <rect x="256" y="122" width="176" height="64" rx="8"/>
+    <rect x="488" y="234" width="152" height="56" rx="8"/>
+    <rect x="696" y="122" width="152" height="64" rx="8"/>
+  </g>
+  <rect x="488" y="122" width="152" height="64" rx="8" fill="#eff6ff" stroke="#2563eb" stroke-width="2"/>
+
+  <g fill="none" stroke="#475569" stroke-width="1.6" stroke-linejoin="round">
+    <path d="M200 98 H224 V210 H200"/>
+    <g marker-end="url(#arrow)">
+      <path d="M200 154 H253"/>
+      <path d="M432 154 H485"/>
+      <path d="M640 154 H693"/>
+      <path d="M564 186 V231"/>
+      <path d="M488 262 H460 V158"/>
+    </g>
+  </g>
+  <circle cx="460" cy="154" r="2.6" fill="#475569"/>
+
+  <g fill="#0f172a" text-anchor="middle">
+    <text x="116" y="104">Previous state Sₜ₋₁</text>
+    <text x="116" y="160">Input term bₜxₜ</text>
+    <text x="116" y="216">Reward term cₜrₜ</text>
+    <text x="344" y="148" font-weight="700">Add terms</text>
+    <text x="344" y="170" font-size="15">W = Sₜ₋₁ + bₜxₜ + cₜrₜ</text>
+    <text x="564" y="148" fill="#1e3a8a" font-weight="700">Stopping test</text>
+    <text x="564" y="170">uₜW = s?</text>
+    <text x="564" y="257" font-size="15" font-weight="700">Draw and multiply</text>
+    <text x="564" y="278" font-size="15">W ← A<tspan baseline-shift="sub" font-size="13">t,i</tspan> W</text>
+    <text x="772" y="148" font-weight="700">Carry and emit</text>
+    <text x="772" y="170" font-size="15">Sₜ = W, yₜ = vₜW</text>
+  </g>
+  <g fill="#475569" font-size="14" font-weight="600">
+    <text x="667" y="143" text-anchor="middle">yes</text>
+    <text x="576" y="214">no</text>
+    <text x="449" y="223" text-anchor="end">test again</text>
+  </g>
+</svg>

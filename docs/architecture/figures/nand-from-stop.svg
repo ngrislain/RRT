@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 264" width="100%"
+     role="img" aria-labelledby="title desc"
+     font-family="ui-sans-serif, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16">
+  <title id="title">NAND from a stopping test</title>
+  <desc id="desc">Both paths start with scratch and output bytes equal to zero. When both input
+    bits are one, the initial test passes and the output stays zero. For every other input pair,
+    one multiplication sets the output to one and makes the test pass.</desc>
+
+  <rect x="1" y="1" width="818" height="262" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="32" y="45" fill="#0f172a" font-size="24" font-weight="700">NAND from a stopping test</text>
+  <text x="32" y="72" fill="#475569">Both paths start with k = 1 and h = g = 0.</text>
+
+  <rect x="32" y="96" width="362" height="136" rx="8" fill="#f8fafc" stroke="#94a3b8"/>
+  <rect x="426" y="96" width="362" height="136" rx="8" fill="#eff6ff" stroke="#2563eb"/>
+  <path d="M48 191 H378 M442 191 H772" stroke="#cbd5e1"/>
+
+  <g fill="#0f172a">
+    <text x="48" y="125" font-size="18" font-weight="700">Both bits are 1</text>
+    <text x="48" y="152">Initial test: a + b − 2 + h = 0</text>
+    <text x="48" y="176">Stop before multiplying.</text>
+    <text x="442" y="125" fill="#1e3a8a" font-size="18" font-weight="700">At least one bit is 0</text>
+    <text x="442" y="152">Initial test: a + b − 2 + h ≠ 0</text>
+    <text x="442" y="176">Multiply once, then stop.</text>
+  </g>
+  <g fill="#0f172a" font-weight="700">
+    <text x="48" y="216">nₜ = 0, output g = 0</text>
+    <text x="442" y="216">nₜ = 1, output g = 1</text>
+  </g>
+</svg>
