@@ -1,12 +1,13 @@
 [project]
 name = "rrt"
-version = "0.1.0"
+version = "0.2.0"
 description = "Train a stochastic byte-state model with REINFORCE"
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
+    "rich>=14,<16",
+    "tensorboard>=2.20,<3",
     "torch>=2.15.0,<3",
-    "triton>=3.9.0,<4; sys_platform == 'linux' and platform_machine == 'x86_64'",
 ]
 
 [project.scripts]

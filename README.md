@@ -2,19 +2,22 @@
 
 Reinforced Random Transition
 
-## Train a next-byte predictor
+## Train and monitor a next-byte predictor
 
 ```sh
-uv sync
-uv run rrt train --input corpus.bin --output output/model.pt
+uv run rrt
+uv run rrt train --input corpus.txt --output output/model.pt
 ```
 
-Use any raw byte file, or omit `--input` for a built-in example. The command
-uses the Torch CPU backend by default on machines without CUDA and Triton.
-On a compatible Linux CUDA machine, select the fused kernel explicitly with
-`--backend triton`. See `uv run rrt train --help` for options and defaults.
-The [training guide](docs/training.md) explains the objective, gradient, and
-checkpoint.
+In a second terminal, run `uv run rrt monitor` and open
+<http://127.0.0.1:6006> for TensorBoard. Training shows live Rich progress in
+a terminal and writes a new TensorBoard run under `output/tensorboard`.
+
+Edit [rrt.toml](rrt.toml) to set project defaults, or run `uv run rrt train`
+in a terminal to pick a corpus. Text is read as bytes. Training uses
+compiled PyTorch. Select an Apple GPU with `--device mps` or a CUDA GPU
+with `--device cuda`. The [training guide](docs/training.md) covers
+configuration, monitoring, and the learning objective.
 
 ## Computation model
 

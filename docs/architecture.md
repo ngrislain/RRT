@@ -298,10 +298,10 @@ distinguish a timeout from a successful stop.
 Fusion saves sampled-matrix traffic, but an untied matrix still has eight
 probabilities per entry: storing them as `float32` takes 32 bytes per
 coefficient. Probability sharing or quantization can reduce that traffic.
-The current trainer implements the general-probability matrix draw with
-each matvec and accumulates its scores in the same kernel. Torch handles the
-four smaller draws and the stopping reduction. The fair-bit, quantized, and
-single-program loop variants remain implementation options.
+The experimental Triton backend implements the general-probability matrix
+draw with each matvec and accumulates its scores in the same kernel. The
+[CLI trainer](training.md) uses the compiled PyTorch update. The fair-bit,
+quantized, and single-program loop variants remain implementation options.
 
 ## References
 

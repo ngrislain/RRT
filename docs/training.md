@@ -206,10 +206,11 @@ that have already timed out retain their prefix scores and have zero further
 cost. This matters when subtracting a baseline: masking it out based on the
 current window's own timeout would make it depend on that window's draws.
 
-Torch draws the smaller byte tensors and runs the optimizer. The Triton
-kernel draws each matrix bit, packs its coefficient byte for the matvec,
-and adds $B-p$ to the prefix score in the same launch. It does not write
-out a sampled matrix or keep a record of every inner iteration.
+The CLI compiles the model's inner update with `torch.compile`: convert
+uniform draws to matrix bits, accumulate $B-p$, apply the matrix, and
+check `STOP`. The seeded generator and variable-length rollout remain
+outside the compiled graph. Training retains the prefix scores without
+keeping a record of every inner iteration.
 
 ### Worked gradient: one output bit
 
@@ -225,25 +226,65 @@ $$
 
 A descent step increases the logit of the correct output bit.
 
-## Run the trainer
+## Run and monitor from the CLI
 
 ```sh
-uv sync
-uv run rrt train --input corpus.bin --output output/model.pt
+uv run rrt
+uv run rrt train --input corpus.txt --output output/model.pt
 ```
 
-The input is a raw byte file, sampled as uniformly chosen fixed-length
-windows. `--sequence-length` includes the last target byte. With no
-`--input`, training uses a repeating four-byte example. Use `--backend torch`
-for the CPU reference or `--backend triton` for a compatible Linux CUDA
-machine. The `auto` default chooses Triton if available.
+The input file is read as bytes, with no text decoding or newline conversion.
+Training samples uniformly chosen fixed-length windows. `--sequence-length`
+counts bytes, including the last target. If the corpus is unspecified in a
+terminal, the CLI offers a choice of a file or a repeating demo corpus.
+With redirected input or `--non-interactive`, an unspecified corpus uses
+the demo without prompting. Training progress goes to stderr; the
+checkpoint path goes to stdout.
 
-`uv run rrt train --help` shows the configuration. Useful controls are
-`--width`, `--max-updates`, `--feedback`, and `--seed`. Logs report
-the sequence loss including timeout penalties, average bit error over
-successful predictions, and the number of windows that timed out.
-The checkpoint stores the learned state dict plus the width and stop
-byte. Choose a new `--output` path for each run.
+Set defaults in [`rrt.toml`](../rrt.toml), or select a file with `--config`
+or `RRT_CONFIG`. Paths are relative to the working directory. Command
+flags override `RRT_*` variables, which override TOML and then packaged
+defaults. `uv run rrt train --help` and `uv run rrt monitor --help` show
+effective defaults and their sources. The checkpoint holds the model
+state dict, width, and stop byte; choose a new `--output` path for each run.
+
+In another terminal, start the dashboard:
+
+```sh
+uv run rrt monitor
+```
+
+Open <http://127.0.0.1:6006>. Each training run writes TensorBoard events to
+a separate subdirectory under `output/tensorboard`. The dashboard plots
+penalized sequence loss, Hamming bits per successful prediction, timeout
+rate, completed predictions, and matrix draws. If a batch emits no
+predictions, it has no Hamming sample. For a different log root, set
+`[monitor].log_dir` in `rrt.toml` or pass the same `--log-dir` to training and
+monitoring. The standalone TensorBoard package reads the events while
+PyTorch continues training.
+
+### Train on a GPU workspace
+
+The CLI uses compiled PyTorch and selects CUDA when available, otherwise
+CPU. Use `--device cpu` to force CPU, or `--backend eager` to skip
+compilation. On a compatible Mac, select the Apple GPU with
+`--device mps`. To select CUDA explicitly on a Linux NVIDIA GPU
+workspace, run:
+
+```sh
+uv run rrt train --device cuda --input corpus.txt --output output/model.pt
+```
+
+Run `uv run rrt monitor` on the workspace as well. The dashboard listens
+on its loopback interface. If you connect over SSH, forward the port from
+your machine and open the same local address in your browser:
+
+```sh
+ssh -N -L 6006:127.0.0.1:6006 gpu-workspace
+```
+
+A single GPU workspace can run this trainer directly; cluster scheduling
+is optional.
 
 ## References
 

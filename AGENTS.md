@@ -8,7 +8,8 @@ this project. `CLAUDE.md` imports this file; edit this one.
 ## Project
 
 RRT (Reinforced Random Transition) trains a byte-stream model with rewards and sampled matrix
-updates modulo 256. The Python trainer uses Torch and an optional Triton execution backend.
+updates modulo 256. The CLI uses compiled PyTorch; an experimental Triton backend lives in the
+Python API.
 [`docs/architecture.md`](docs/architecture.md) defines the model, and
 [`docs/training.md`](docs/training.md) derives its estimator.
 

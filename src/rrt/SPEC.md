@@ -18,13 +18,18 @@ place and subtract a leave-one-out cost baseline for batches with more
 than one independent rollout. `train_batch` takes an optimizer descent
 step using those gradients.
 
-**S4 — Backends.** The Torch reference and Triton backends implement the
-same conditional draw distributions and modular arithmetic. Each can
-be seeded; they need not give identical random draws for the same seed.
-The Triton path requires CUDA and fuses matrix sampling, application,
-and score accumulation. It does not retain sampled matrices.
+**S4 — Backends.** The CLI compiles the PyTorch matrix draw, update,
+score accumulation, and stop check; eager mode uses the same update and
+seeded draws. The experimental Triton backend in the Python API requires
+CUDA and fuses matrix sampling, application, and score accumulation.
+The two implementations need not give identical random draws for the
+same seed.
 
 **S5 — CLI.** `rrt train` uses raw overlapping byte windows or a built-in
-corpus. Flags override `RRT_*` environment variables, which override the
-packaged TOML defaults. A successful run saves the state dict, width, and
-stop byte to a new checkpoint path.
+corpus. Flags override `RRT_*` environment variables, then `rrt.toml`,
+then packaged defaults. A missing corpus is prompted for only in a
+terminal unless prompting is disabled; non-interactive invocations use
+the demo instead. A successful run saves the state dict, width, and
+stop byte to a new checkpoint path and writes per-update TensorBoard
+scalars in a new run directory. `rrt monitor` serves the shared log root
+on loopback.
