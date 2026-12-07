@@ -1,0 +1,25 @@
+# Changelog
+
+## [Unreleased]
+
+## [0.2.0] — 2026-12-07
+
+### Added
+
+- Rich training progress, an interactive corpus picker, and `rrt.toml`
+  configuration. The CLI reports effective defaults and their sources.
+- TensorBoard event logs for each training run and a local `rrt monitor`
+  command.
+- Reproducible demo and longer-window training comparisons in
+  [LOGBOOK.md](LOGBOOK.md).
+
+### Changed
+
+- The CLI compiles the PyTorch inner rollout update by default. Use
+  `--device mps` for an Apple GPU, `--device cuda` for CUDA, or
+  `--backend eager` to skip compilation.
+- The custom Triton kernel remains experimental in the Python API.
+  Replace `rrt train --backend triton` with `rrt train --device cuda`.
+
+[Unreleased]: https://github.com/ngrislain/RRT/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/ngrislain/RRT/compare/bbb21fd...v0.2.0
