@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+
+- `rrt data` streams or caches English and French article dumps from
+  Wikimedia and smaller sentence corpora from OPUS.
+- `rrt train --input -` consumes sequential batches from stdin; file
+  inputs are memory-mapped.
+
 ## [0.2.0] — 2026-12-07
 
 ### Added

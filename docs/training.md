@@ -1,7 +1,7 @@
 # Next-byte training with REINFORCE
 
-RRT can be trained to predict the next byte in a sequence by minimizing the
-expected number of wrong output bits. The forward rollout follows the
+RRT learns to predict the next byte by maximizing the expected number of
+correctly predicted bits, with a penalty for timing out. The forward rollout follows the
 [byte-state architecture](architecture.md), including the sampled matrices
 and the stopping test. REINFORCE updates the real-valued probabilities that
 produced the sampled bytes.
@@ -27,46 +27,57 @@ teacher-forced objective below measures predictions on observed prefixes.
 exactly one bit is wrong. Teacher forcing continues with `0x42`; free-running
 generation continues with `0x40`.*
 
-### Hamming loss and feedback
+### Prediction reward and feedback
 
-For a successful step, let $\operatorname{bit}_j$ select bit $j$. The loss
-is an ordinary integer in $[0,8]$:
+For an emitted byte $y_t$ and target $x_{t+1}$, the reward is the number
+of matching bits:
 
 $$
-\ell_t =
-\sum_{j=0}^{7} \left|\operatorname{bit}_j(y_t)-\operatorname{bit}_j(x_{t+1})\right|
-= \operatorname{popcount}(y_t\oplus x_{t+1}).
+q_t = 8-d_H(y_t,x_{t+1})
+    = 8-\operatorname{popcount}(y_t\oplus x_{t+1}).
 $$
 
-Hamming loss rewards bit accuracy. It does not require the model to match
+The best reward is $8$ for an exact match; the worst is $0$ when all
+eight bits differ. The one-bit error in Figure 1 earns $7$.
+This objective rewards bit accuracy. It does not require the model to match
 the full conditional distribution of the next byte. For example, if a
 target bit is one with probability $q$ and an independent prediction for
 that prefix is one with probability $p$, the expected bit error is
-$q(1-p)+(1-q)p$. When $q>1/2$, this is minimized by always predicting one.
+$q(1-p)+(1-q)p$. When $q>1/2$, always predicting one maximizes the
+expected reward for that bit.
 
 The reward input $r_t$ is a separate byte channel. The trainer defaults
 to $r_t=0$. With `--feedback hamming`, it sets $r_1=0$ and
-$r_{t+1}=8-\ell_t$ after the true next byte arrives. This feedback is
+$r_{t+1}=q_t$ after the true next byte arrives. This feedback is
 causal and lets $c_t$ affect subsequent predictions. When $r_t=0$
 throughout and $c_t$ is used only in $c_t r_t$, the task gives its logits
 no expected gradient. Free-running generation has no true next byte for
 computing this feedback, so it needs a reward source it can observe or a
 policy trained to run without feedback.
 
-### Bounded rollouts
+### Expected return with bounded rollouts
 
 Check for `STOP` at iteration zero and after every multiplication. If the
 test has not passed after $K$ multiplications, the step times out. A hit
-at $K$ is a success. The trainer ends the window at its first timeout and sets
+at $K$ is a success. The first timeout ends the window; every target
+without a prediction earns zero. Let $\tau$ be the index of the first
+timeout, or $T+1$ if all $T$ predictions are emitted. The training problem
+is to choose the rollout parameters $\theta$ to maximize expected return
+over training windows and the model's sampled rollouts:
 
 $$
-\ell_t=8(T-t+1)+\lambda,\qquad \lambda>0,
+\max_\theta\;\mathbb E_{\mathbf x,\,\omega\sim P_\theta(\cdot\mid\mathbf x)}
+\left[\sum_{t=1}^{\tau-1} q_t-\lambda\,\mathbf 1\{\tau\le T\}\right],
+\qquad \lambda>0.
 $$
 
-with zero cost at all subsequent steps of that window. The charge covers
-the maximum Hamming loss on the missing targets and adds a positive failure
-cost. This defines the training objective even for a model that sometimes
-never reaches `STOP`. Keep those windows in the gradient estimate.
+The timeout penalty is separate from the per-byte reward, whose range
+remains $[0,8]$. The trainer implements this maximization by gradient
+descent on the equivalent loss $L=8T-R$, where $R$ is the return in
+brackets. For emitted bytes the per-step loss is $\ell_t=8-q_t$;
+at a timeout it is $\ell_\tau=8(T-\tau+1)+\lambda$, and all later costs
+are zero. Since $8T$ does not depend on $\theta$, minimizing expected
+loss maximizes expected return. Timed-out windows remain in the estimate.
 
 ## Parameterizing the byte draws
 
@@ -228,14 +239,53 @@ A descent step increases the logit of the correct output bit.
 
 ## Run and monitor from the CLI
 
+### Download a standard text corpus
+
+```sh
+uv run rrt data --corpus wikipedia --language en --no-cache |
+  uv run rrt train --input - --output output/wikipedia-en.pt
+uv run rrt data --corpus wikipedia --language fr --no-cache |
+  uv run rrt train --input - --output output/wikipedia-fr.pt
+```
+
+`--corpus wikipedia` streams the official Wikimedia
+[English](https://dumps.wikimedia.org/enwiki/) and
+[French](https://dumps.wikimedia.org/frwiki/) article dumps. The default
+snapshot is 2026-12-01: 26.0 GB compressed for English and 7.1 GB for French.
+Use `--snapshot YYYYMMDD` to select another complete published dump. The
+extractor emits non-redirect article bodies in UTF-8, separated by blank
+lines, with MediaWiki markup preserved. See the [Wikimedia Terms of Use](https://foundation.wikimedia.org/wiki/Policy:Terms_of_Use)
+for the source licensing and attribution terms.
+
+`--no-cache` streams directly to stdout without storing the archive or text.
+The downloader checks the published size and checksum when it reaches the
+end of the archive; a training pipeline can stop before that point. Without
+`--no-cache`, the command verifies the complete download before publishing
+the `.txt` file in `.cache/data/` and printing its path. Extracted text needs
+more disk space than the compressed download. A cache hit needs no network
+access. Use `--data-dir` to change the cache location or `--refresh` to
+replace a cached file.
+
+For smaller corpora, `wikipedia-opus` (the default) and `tatoeba` use
+sentence-aligned UTF-8 exports from
+[OPUS Wikipedia v1.0](https://object.pouta.csc.fi/OPUS-Wikipedia/v1.0/moses/en-fr.txt.zip)
+and [OPUS Tatoeba v2023-04-12](https://object.pouta.csc.fi/OPUS-Tatoeba/v2023-04-12/moses/en-fr.txt.zip).
+See `uv run rrt data --help` for effective defaults and their sources.
+
+### Train and monitor
+
 ```sh
 uv run rrt
 uv run rrt train --input corpus.txt --output output/model.pt
 ```
 
-The input file is read as bytes, with no text decoding or newline conversion.
-Training samples uniformly chosen fixed-length windows. `--sequence-length`
-counts bytes, including the last target. If the corpus is unspecified in a
+Training reads bytes with no text decoding or newline conversion. For a
+file, it uses a memory map and samples uniformly chosen fixed-length windows.
+With `--input -`, it reads one batch at a time from stdin using consecutive,
+non-overlapping windows. Increase `--steps` to consume more of the stream:
+each update reads `--batch-size` × `--sequence-length` bytes. A stream that
+ends before the requested steps finish produces an error without a checkpoint.
+`--sequence-length` counts bytes, including the last target. If the corpus is unspecified in a
 terminal, the CLI offers a choice of a file or a repeating demo corpus.
 With redirected input or `--non-interactive`, an unspecified corpus uses
 the demo without prompting. Training progress goes to stderr; the

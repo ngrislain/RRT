@@ -1,9 +1,10 @@
-"""Configure corpus training and monitor its metrics from one command."""
+"""Fetch corpora, configure training, and monitor its metrics from one command."""
 
 from __future__ import annotations
 
 import argparse
 import math
+import mmap
 import os
 import shlex
 import sys
@@ -26,13 +27,15 @@ from rich.prompt import Prompt
 from rich.table import Table
 from rich.text import Text
 
+from .data import load_corpus
+
 if TYPE_CHECKING:
     import torch
 
     from .training import RRT
 
 _TRAIN_OPTIONS = (
-    ("input", Path, "Text corpus path (read as bytes); otherwise prompt or use the demo"),
+    ("input", Path, "Corpus file or - for stdin; otherwise prompt or use the demo"),
     ("width", int, "Number of bytes in the model state"),
     ("steps", int, "Number of optimizer updates"),
     ("batch_size", int, "Number of independently sampled windows per update"),
@@ -49,6 +52,12 @@ _TRAIN_OPTIONS = (
 )
 _LOG_DIR = ("log_dir", Path, "TensorBoard directory containing all runs")
 _MONITOR_OPTIONS = (_LOG_DIR, ("port", int, "Local TensorBoard port"))
+_DATA_OPTIONS = (
+    ("corpus", str, "Corpus: wikipedia (full dump), wikipedia-opus, or tatoeba"),
+    ("language", str, "Corpus language: en (English) or fr (French)"),
+    ("data_dir", Path, "Directory for cached UTF-8 files"),
+    ("snapshot", str, "Wikimedia dump date (YYYYMMDD) for full Wikipedia"),
+)
 
 
 def _color_terminal(stream: TextIO) -> bool:
@@ -95,11 +104,12 @@ def _read_config(argv: list[str]) -> tuple[Path, dict[str, dict[str, object]]]:
     allowed = {
         "train": {name for name, _, _ in _TRAIN_OPTIONS},
         "monitor": {name for name, _, _ in _MONITOR_OPTIONS},
+        "data": {name for name, _, _ in _DATA_OPTIONS},
     }
     config: dict[str, dict[str, object]] = {}
     for section, values in settings.items():
         if section not in allowed or not isinstance(values, dict):
-            raise ValueError(f"{path}: expected a [train] or [monitor] table, got {section!r}")
+            raise ValueError(f"{path}: expected a [train], [monitor], or [data] table, got {section!r}")
         for key, value in values.items():
             if key not in allowed[section]:
                 raise ValueError(f"{path}: unknown setting {section}.{key}")
@@ -115,9 +125,9 @@ def _parser(config_path: Path, config: dict[str, dict[str, object]]) -> argparse
         prog="rrt",
         allow_abbrev=False,
         parents=[common],
-        description="Train a byte predictor and inspect its learning curves with TensorBoard.",
+        description="Fetch text corpora, train a byte predictor, and inspect its learning curves.",
         epilog=(
-            "Run 'uv run rrt train --input corpus.txt' and 'uv run rrt monitor'. "
+            "Run 'uv run rrt data', 'uv run rrt train --input corpus.txt', or 'uv run rrt monitor'. "
             "Settings: flags > RRT_* environment > rrt.toml > built-in defaults."
         ),
     )
@@ -141,12 +151,26 @@ def _parser(config_path: Path, config: dict[str, dict[str, object]]) -> argparse
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
         epilog="Example: uv run rrt monitor --log-dir output/tensorboard --port 6006",
     )
+    data = commands.add_parser(
+        "data",
+        allow_abbrev=False,
+        parents=[common],
+        help="Fetch a standard English or French UTF-8 corpus",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        epilog="Example: uv run rrt data --corpus wikipedia --language fr",
+    )
+    cache_mode = data.add_mutually_exclusive_group()
+    cache_mode.add_argument("--refresh", action="store_true", help="Download and replace the cache file")
+    cache_mode.add_argument(
+        "--no-cache", action="store_true", help="Write raw UTF-8 to stdout without using the cache",
+    )
     with files("rrt").joinpath("defaults.toml").open("rb") as file:
         built_in = tomllib.load(file)
     for command, section, options in (
         (train, "train", _TRAIN_OPTIONS),
         (train, "monitor", (_LOG_DIR,)),
         (monitor, "monitor", _MONITOR_OPTIONS),
+        (data, "data", _DATA_OPTIONS),
     ):
         local = config.get(section, {})
         for name, convert, help_text in options:
@@ -213,6 +237,23 @@ def _corpus_path(args: argparse.Namespace, console: Console) -> Path | None:
     return Path(path).expanduser()
 
 
+def _corpus_bytes(path: Path | None, sequence_length: int) -> torch.Tensor:
+    import torch
+
+    if path is None:
+        buffer = bytearray((1, 2, 3, 4)) * 4096
+        if len(buffer) >= sequence_length:
+            return torch.frombuffer(buffer, dtype=torch.uint8)
+    else:
+        with path.open("rb") as file:
+            if os.fstat(file.fileno()).st_size >= sequence_length:
+                # PyTorch retains the mapping and needs a writable buffer. Private
+                # access keeps any tensor writes from changing the corpus file.
+                mapped = mmap.mmap(file.fileno(), 0, access=mmap.ACCESS_COPY)
+                return torch.frombuffer(mapped, dtype=torch.uint8)
+    raise ValueError("the byte corpus must contain at least --sequence-length bytes")
+
+
 def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> None:
     import torch
     from torch.utils.tensorboard import SummaryWriter
@@ -236,10 +277,11 @@ def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> Non
         raise ValueError(f"{destination} already exists; choose a new --output path")
 
     input_path = _corpus_path(args, console)
-    raw = input_path.read_bytes() if input_path is not None else bytes((1, 2, 3, 4)) * 4096
-    if len(raw) < args.sequence_length:
-        raise ValueError("the byte corpus must contain at least --sequence-length bytes")
-    corpus = torch.frombuffer(bytearray(raw), dtype=torch.uint8)
+    streaming = input_path == Path("-")
+    if streaming and sys.stdin.isatty():
+        raise ValueError("--input - requires corpus bytes on stdin")
+    corpus = None if streaming else _corpus_bytes(input_path, args.sequence_length)
+    corpus_size = corpus.numel() if corpus is not None else 0
     window = torch.arange(args.sequence_length)
     device = _training_device(args.device)
     model = RRT(args.width, stop=args.stop).to(device)
@@ -253,11 +295,12 @@ def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> Non
     log_root.mkdir(parents=True, exist_ok=True)
     run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=log_root))
     corpus_label = str(input_path) if input_path is not None else "built-in demo"
+    corpus_description = "stdin stream" if streaming else f"{corpus_label} ({corpus_size:,} bytes)"
     if colorful:
         plan = Table.grid(padding=(0, 2))
         plan.add_column(style="bold cyan")
         for label, value in (
-            ("Corpus", f"{corpus_label} ({len(raw):,} bytes)"),
+            ("Corpus", corpus_description),
             ("Backend", f"{execution} ({device})"),
             ("Checkpoint", str(destination)),
             ("TensorBoard run", str(run_dir)),
@@ -266,7 +309,7 @@ def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> Non
         console.print(Panel(plan, title="RRT training", border_style="cyan"))
     else:
         print(
-            f"Training on {corpus_label} ({len(raw):,} bytes) with {execution} ({device})",
+            f"Training on {corpus_description} with {execution} ({device})",
             file=sys.stderr,
         )
         print(f"TensorBoard run: {run_dir}", file=sys.stderr)
@@ -284,15 +327,27 @@ def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> Non
         disable=not colorful,
     ) as progress:
         task = progress.add_task("Training", total=args.steps, metrics="starting")
+        batch_bytes = args.batch_size * args.sequence_length
         for step in range(1, args.steps + 1):
-            offsets = torch.randint(
-                len(raw) - args.sequence_length + 1, (args.batch_size, 1), generator=data_rng
-            )
-            batch = corpus[offsets + window].to(device)
+            if corpus is None:
+                raw = sys.stdin.buffer.read(batch_bytes)
+                if len(raw) != batch_bytes:
+                    raise ValueError(
+                        f"stdin ended before batch {step}/{args.steps}; "
+                        "provide more data or lower --steps, --batch-size, or --sequence-length"
+                    )
+                batch = torch.frombuffer(bytearray(raw), dtype=torch.uint8).reshape(
+                    args.batch_size, args.sequence_length
+                )
+            else:
+                offsets = torch.randint(
+                    corpus_size - args.sequence_length + 1, (args.batch_size, 1), generator=data_rng
+                )
+                batch = corpus[offsets + window]
             estimate = train_batch(
                 model,
                 optimizer,
-                batch,
+                batch.to(device),
                 max_updates=args.max_updates,
                 generator=rollout_rng,
                 feedback=args.feedback == "hamming",
@@ -347,8 +402,23 @@ def main() -> int:
             parser.print_help()
         elif args.command == "train":
             _train(args, console, colorful=colorful)
+        elif args.command == "data":
+            destination = load_corpus(
+                args.corpus, args.language, args.data_dir.expanduser(),
+                refresh=args.refresh, stream=sys.stdout.buffer if args.no_cache else None,
+                snapshot=args.snapshot,
+            )
+            if destination is not None:
+                print(destination)
+            else:
+                sys.stdout.flush()
         else:
             _monitor(args, console)
+    except BrokenPipeError:
+        # A streaming consumer may intentionally stop after its final training batch.
+        with open(os.devnull, "wb") as sink:
+            os.dup2(sink.fileno(), sys.stdout.fileno())
+        return 0
     except (EOFError, KeyboardInterrupt):
         console.print("Interrupted.")
         return 130

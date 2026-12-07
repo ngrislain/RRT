@@ -25,11 +25,24 @@ CUDA and fuses matrix sampling, application, and score accumulation.
 The two implementations need not give identical random draws for the
 same seed.
 
-**S5 — CLI.** `rrt train` uses raw overlapping byte windows or a built-in
-corpus. Flags override `RRT_*` environment variables, then `rrt.toml`,
+**S5 — CLI.** `rrt train` samples raw overlapping byte windows from a
+memory-mapped file or a built-in corpus. `--input -` reads sequential
+non-overlapping windows from stdin, at most one batch at a time; premature
+EOF prevents checkpoint creation. Flags override `RRT_*` environment variables, then `rrt.toml`,
 then packaged defaults. A missing corpus is prompted for only in a
 terminal unless prompting is disabled; non-interactive invocations use
 the demo instead. A successful run saves the state dict, width, and
 stop byte to a new checkpoint path and writes per-update TensorBoard
 scalars in a new run directory. `rrt monitor` serves the shared log root
 on loopback.
+
+**S6 — Corpus data.** `rrt data` fetches official dated Wikipedia dumps or
+the pinned OPUS Wikipedia and Tatoeba sentence corpora in English (`en`)
+or French (`fr`). For official dumps, it incrementally extracts UTF-8
+non-redirect article bodies with wiki markup and verifies the archive at
+EOF. For OPUS, it verifies the archive before preserving the selected
+member byte for byte. By default, it prints the versioned file path in
+`.cache/data` and reuses a matching cache file. `--refresh` atomically
+replaces the file after a successful download. `--no-cache` writes to
+stdout without reading or writing the cache. S5 configuration precedence
+also applies to data settings.

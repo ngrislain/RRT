@@ -10,3 +10,9 @@
 [monitor]
 # log_dir = "output/tensorboard"  # Shared by training and monitoring.
 # port = 6006
+
+[data]
+# corpus = "wikipedia-opus"  # Or "wikipedia" (full dump) or "tatoeba".
+# language = "en"       # Or "fr".
+# data_dir = ".cache/data"
+# snapshot = "20261201"  # Wikimedia dump date for the full Wikipedia corpus.

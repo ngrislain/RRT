@@ -6,8 +6,15 @@ Reinforced Random Transition
 
 ```sh
 uv run rrt
-uv run rrt train --input corpus.txt --output output/model.pt
+uv run rrt data --corpus wikipedia --language fr --no-cache |
+  uv run rrt train --input - --output output/model.pt
 ```
+
+Use `--corpus wikipedia --language en` or `--language fr` for the official
+Wikipedia article dumps. `--no-cache` streams UTF-8 article bodies with wiki
+markup to stdout. Without it, `rrt data` caches the text in the git-ignored
+`.cache/data/` directory and prints the file path. For a smaller corpus,
+choose `wikipedia-opus` (the default) or `tatoeba`.
 
 In a second terminal, run `uv run rrt monitor` and open
 <http://127.0.0.1:6006> for TensorBoard. Training shows live Rich progress in

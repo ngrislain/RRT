@@ -1,14 +1,24 @@
 """Exercise corpus selection, configuration precedence, and event logging."""
 
+import bz2
+import json
 import os
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
+from hashlib import sha1, sha256
+from io import BytesIO, StringIO
 from pathlib import Path
+from unittest.mock import patch
+from zipfile import ZipFile
 
 # TensorBoard does not ship type information for its event reader.
 from tensorboard.backend.event_processing import event_accumulator  # type: ignore[import-untyped]
+
+from rrt.cli import main
+from rrt.data import _Corpus, load_corpus
 
 
 def _rrt(cwd: Path, *args: str, **settings: str) -> subprocess.CompletedProcess[str]:
@@ -61,3 +71,94 @@ class TestCli(unittest.TestCase):
             )
             self.assertIn("built-in demo", training.stderr)
             self.assertNotIn("Text corpus path", training.stderr)
+
+    def test_s6_data_downloads_utf8_and_reuses_cache(self) -> None:
+        french = "Un café à côté.\n".encode()
+        archive = BytesIO()
+        with ZipFile(archive, "w") as source:
+            source.writestr("Wikipedia.en-fr.fr", french)
+        raw = archive.getvalue()
+        corpus = _Corpus("Wikipedia", "v1.0", sha256(raw).hexdigest(), 0, len(french))
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict("rrt.data._CORPORA", {"wikipedia-opus": corpus}),
+            patch("rrt.data.urlopen", return_value=BytesIO(raw)) as download,
+            patch.dict(os.environ, {"RRT_LANGUAGE": "en", "RRT_CORPUS": "wikipedia-opus"}, clear=True),
+        ):
+            data_dir = Path(tmp) / "data"
+            config = Path(tmp) / "rrt.toml"
+            config.write_text('[data]\nlanguage = "en"\n', encoding="utf-8")
+            args = [
+                "rrt", "data", "--language", "fr", "--data-dir", str(data_dir),
+                "--config", str(config),
+            ]
+            path = data_dir / "wikipedia-v1.0-fr.txt"
+            for _ in range(2):
+                with patch.object(sys, "argv", args), redirect_stdout(StringIO()) as stdout:
+                    self.assertEqual(main(), 0)
+                    self.assertEqual(stdout.getvalue().strip(), str(path))
+                self.assertEqual(path.read_bytes(), french)
+            download.assert_called_once_with(corpus.url, timeout=30)
+
+            download.return_value = BytesIO(b"corrupt")
+            with patch.object(sys, "argv", [*args, "--refresh"]), redirect_stderr(StringIO()) as err:
+                self.assertEqual(main(), 2)
+            self.assertIn("SHA-256 mismatch", err.getvalue())
+            self.assertEqual(list(data_dir.iterdir()), [path])
+            self.assertEqual(path.read_bytes(), french)
+
+            download.return_value = BytesIO(raw)
+            stream = BytesIO()
+            unused_cache = Path(tmp) / "unused"
+            self.assertIsNone(load_corpus("wikipedia-opus", "fr", unused_cache, stream=stream))
+            self.assertEqual(stream.getvalue(), french)
+            self.assertFalse(unused_cache.exists())
+
+    def test_s6_wikipedia_streams_only_articles_and_checks_complete_download(self) -> None:
+        xml = """<mediawiki xmlns="http://www.mediawiki.org/xml/export-0.11/">
+            <page><ns>0</ns><revision><text>Un café &amp; [[Paris]]</text></revision></page>
+            <page><ns>0</ns><redirect /><revision><text>Skip redirect</text></revision></page>
+            <page><ns>1</ns><revision><text>Skip talk page</text></revision></page>
+            </mediawiki>"""
+        archive = bz2.compress(xml.encode("utf-8"))
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            for checksum in (sha1(archive).hexdigest(), "wrong"):
+                files = {
+                    "frwiki-20261201-pages-articles.xml.bz2": {"size": len(archive), "sha1": checksum}
+                }
+                job = {"status": "done", "files": files}
+                manifest = json.dumps({"jobs": {"articlesdumprecombine": job}}).encode()
+                with patch("rrt.data.urlopen", side_effect=[BytesIO(manifest), BytesIO(archive)]):
+                    if checksum == "wrong":
+                        with self.assertRaisesRegex(ValueError, "SHA-1 mismatch"):
+                            load_corpus("wikipedia", "fr", data_dir)
+                        self.assertEqual(list(data_dir.iterdir()), [])
+                    else:
+                        stream = BytesIO()
+                        self.assertIsNone(load_corpus("wikipedia", "fr", data_dir, stream=stream))
+                        self.assertEqual(stream.getvalue(), "Un café & [[Paris]]\n\n".encode())
+                        self.assertFalse(data_dir.exists())
+
+    def test_s5_training_reads_sequential_batches_from_stdin(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            command = [
+                sys.executable, "-c", "from rrt.cli import main; raise SystemExit(main())",
+                "train", "--input", "-", "--steps", "2", "--batch-size", "1",
+                "--sequence-length", "4", "--backend", "eager",
+            ]
+            env = {name: value for name, value in os.environ.items() if not name.startswith("RRT_")}
+            result = subprocess.run(
+                command, cwd=tmp, env=env, input=b"abcdefgh", capture_output=True, timeout=30,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            self.assertIn(b"stdin stream", result.stderr)
+            self.assertTrue((Path(tmp) / "output" / "rrt.pt").is_file())
+            short = subprocess.run(
+                [*command, "--output", "short.pt"], cwd=tmp, env=env,
+                input=b"abcde", capture_output=True, timeout=30, check=False,
+            )
+            self.assertEqual(short.returncode, 2, short.stderr.decode())
+            self.assertIn(b"stdin ended before batch 2/2", short.stderr)
+            self.assertFalse((Path(tmp) / "short.pt").exists())

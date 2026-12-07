@@ -16,3 +16,9 @@ output = "output/rrt.pt"
 [monitor]
 log_dir = "output/tensorboard"
 port = 6006
+
+[data]
+corpus = "wikipedia-opus"
+language = "en"
+data_dir = ".cache/data"
+snapshot = "20261201"
