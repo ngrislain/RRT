@@ -1,5 +1,44 @@
 # RRT experiment log
 
+## 2026-12-07 — Longer windows on repository text
+
+**Question.** Does the loss improve with 128 prediction targets per
+rollout and a larger corpus?
+
+**Setup.** From commit `63c8c62`, take `AGENTS.md`, `README.md`, and
+tracked `.md` and `.py` files under `docs/`, `src/`, and `tests/`, in
+`git ls-tree -r --name-only` order. Skip files under 512 bytes. Split each
+file at `len(blob) * 4 // 5`, then join the training prefixes and held-out
+suffixes separately with two newlines. The resulting `train.txt` and
+`eval.txt` contain 70,893 and 17,742 bytes respectively, from 10 files.
+
+```sh
+uv run --locked rrt train --config rrt.toml --non-interactive \
+  --device cpu --backend torch --input output/repo-text-stream-2026-12-07/train.txt \
+  --steps 200 --width 8 --batch-size 32 --sequence-length 129 \
+  --max-updates 8 --stop 0 --learning-rate 0.01 --timeout-penalty 1 \
+  --feedback none --seed 0 --output output/repo-text-stream-2026-12-07/model.pt \
+  --log-dir output/tensorboard
+```
+
+**Evaluation.** Sample 256 fixed starts in the held-out byte array with
+`torch.randint(len(corpus) - 128, (256, 1))`, using a CPU generator seeded
+with `20261207`. Add `torch.arange(129)` to each start to get the window
+indices. Compare the initial and trained models with the same evaluation
+procedure as the demo below, using `max_updates=8` and seeds `1000` through
+`1007`. The events are in `output/tensorboard/run-_dgz229b`.
+
+**Result.** Held-out penalized sequence loss fell from **807.08 to
+701.77** (13.0%). Timeouts fell from **1,776/2,048 to 1,270/2,048**
+(86.72% to 62.01%), and the fraction of targets that got a prediction
+rose from **42.58% to 63.09%**. Hamming error on emitted bytes stayed at
+**4.00 bits per byte**. The first and last 50 training batches averaged
+**800.17** and **701.44** in sequence loss respectively.
+
+**Conclusion.** The longer rollouts reached more prediction targets
+before timing out. The loss gain again came primarily from stopping
+success; byte prediction accuracy did not improve meaningfully.
+
 ## 2026-12-07 — Demo corpus training
 
 **Question.** Does the compiled Torch trainer reduce the penalized next-byte
