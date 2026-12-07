@@ -1,81 +1,194 @@
-"""Run the RRT trainer on byte windows from a file or a built-in example."""
+"""Configure corpus training and monitor its metrics from one command."""
+
+from __future__ import annotations
 
 import argparse
-import importlib.util
 import math
 import os
-import random
+import shlex
 import sys
 import tempfile
 import tomllib
 from importlib.resources import files
 from pathlib import Path
+from typing import TYPE_CHECKING, NoReturn, TextIO
 
-import torch
+from rich.console import Console
+from rich.panel import Panel
+from rich.progress import (
+    BarColumn,
+    MofNCompleteColumn,
+    Progress,
+    TextColumn,
+    TimeRemainingColumn,
+)
+from rich.prompt import Prompt
+from rich.table import Table
+from rich.text import Text
 
-from .training import RRT, Backend, train_batch
+if TYPE_CHECKING:
+    import torch
+
+    from .training import RRT
+
+_TRAIN_OPTIONS = (
+    ("input", Path, "Text corpus path (read as bytes); otherwise prompt or use the demo"),
+    ("width", int, "Number of bytes in the model state"),
+    ("steps", int, "Number of optimizer updates"),
+    ("batch_size", int, "Number of independently sampled windows per update"),
+    ("sequence_length", int, "Bytes per window, including the last target byte"),
+    ("max_updates", int, "Maximum matrix draws per input byte"),
+    ("stop", int, "Designated stop byte"),
+    ("learning_rate", float, "Adam learning rate"),
+    ("timeout_penalty", float, "Extra cost of timing out beyond the missed-byte cost"),
+    ("feedback", str, "Reward source: none or hamming"),
+    ("seed", int, "Random seed"),
+    ("backend", str, "PyTorch execution mode: torch (compiled) or eager"),
+    ("device", str, "Training device: auto (CUDA or CPU), cpu, cuda, or mps (Apple GPU)"),
+    ("output", Path, "Destination for the new checkpoint"),
+)
+_LOG_DIR = ("log_dir", Path, "TensorBoard directory containing all runs")
+_MONITOR_OPTIONS = (_LOG_DIR, ("port", int, "Local TensorBoard port"))
 
 
-def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+def _color_terminal(stream: TextIO) -> bool:
+    return (
+        stream.isatty() and "NO_COLOR" not in os.environ
+        and os.environ.get("TERM") not in ("dumb", "unknown")
+    )
+
+
+class _ArgumentParser(argparse.ArgumentParser):
+    def format_help(self) -> str:
+        help_text = super().format_help()
+        if not _color_terminal(sys.stdout):
+            return help_text
+        text = Text(help_text)
+        text.highlight_regex(r"(?m)^[^\s].*:$", "bold cyan")
+        text.highlight_regex(r"(?<![\w-])--[\w-]+", "bold green")
+        console = Console()
+        with console.capture() as capture:
+            console.print(text, end="", soft_wrap=True)
+        return capture.get()
+
+
+def _config_option() -> _ArgumentParser:
+    parser = _ArgumentParser(add_help=False, allow_abbrev=False)
+    parser.add_argument(
+        "--config", type=Path, default=argparse.SUPPRESS,
+        help="TOML config path (default: RRT_CONFIG or ./rrt.toml)",
+    )
+    return parser
+
+
+def _read_config(argv: list[str]) -> tuple[Path, dict[str, dict[str, object]]]:
+    args, _ = _config_option().parse_known_args(argv)
+    specified = getattr(args, "config", None) or os.environ.get("RRT_CONFIG")
+    path = Path(specified or "rrt.toml").expanduser()
+    try:
+        with path.open("rb") as file:
+            settings = tomllib.load(file)
+    except FileNotFoundError:
+        if specified is not None:
+            raise ValueError(f"config file not found: {path}") from None
+        return path, {}
+    allowed = {
+        "train": {name for name, _, _ in _TRAIN_OPTIONS},
+        "monitor": {name for name, _, _ in _MONITOR_OPTIONS},
+    }
+    config: dict[str, dict[str, object]] = {}
+    for section, values in settings.items():
+        if section not in allowed or not isinstance(values, dict):
+            raise ValueError(f"{path}: expected a [train] or [monitor] table, got {section!r}")
+        for key, value in values.items():
+            if key not in allowed[section]:
+                raise ValueError(f"{path}: unknown setting {section}.{key}")
+            if type(value) not in (str, int, float):
+                raise ValueError(f"{path}: {section}.{key} must be a string or number")
+        config[section] = values
+    return path, config
+
+
+def _parser(config_path: Path, config: dict[str, dict[str, object]]) -> argparse.ArgumentParser:
+    common = _config_option()
+    parser = _ArgumentParser(
         prog="rrt",
-        description="Train a stochastic next-byte predictor.",
-        epilog="Example: uv run rrt train --input corpus.bin --output output/model.pt",
+        allow_abbrev=False,
+        parents=[common],
+        description="Train a byte predictor and inspect its learning curves with TensorBoard.",
+        epilog=(
+            "Run 'uv run rrt train --input corpus.txt' and 'uv run rrt monitor'. "
+            "Settings: flags > RRT_* environment > rrt.toml > built-in defaults."
+        ),
     )
     commands = parser.add_subparsers(dest="command")
     train = commands.add_parser(
         "train",
-        help="Train on raw bytes and write a checkpoint",
+        allow_abbrev=False,
+        parents=[common],
+        help="Train on a text corpus and log metrics",
         formatter_class=argparse.ArgumentDefaultsHelpFormatter,
-        epilog="Example: uv run rrt train --backend torch --steps 5",
+        epilog="Example: uv run rrt train --input corpus.txt --output output/model.pt",
     )
-    with files("rrt").joinpath("defaults.toml").open("rb") as config:
-        defaults: dict[str, object] = tomllib.load(config)["train"]
-    options = (
-        ("input", Path, "Raw corpus path; omit to use a built-in repeating byte pattern"),
-        ("width", int, "Number of bytes in the model state"),
-        ("steps", int, "Number of optimizer updates"),
-        ("batch_size", int, "Number of independently sampled windows per update"),
-        ("sequence_length", int, "Bytes per window, including the last target byte"),
-        ("max_updates", int, "Maximum matrix draws per input byte"),
-        ("stop", int, "Designated stop byte"),
-        ("learning_rate", float, "Adam learning rate"),
-        ("timeout_penalty", float, "Extra cost of timing out beyond the missed-byte cost"),
-        ("feedback", str, "Reward source: none or hamming"),
-        ("seed", int, "Random seed"),
-        ("backend", str, "Execution backend: auto, torch (CPU), or triton (CUDA)"),
-        ("output", Path, "Destination for the new checkpoint"),
+    train.add_argument(
+        "--non-interactive", action="store_true", help="Never prompt for a corpus"
     )
-    for name, convert, help_text in options:
-        env_name = f"RRT_{name.upper()}"
-        default = os.environ.get(env_name)
-        if default is not None:
-            source = env_name
-        else:
-            default_value = defaults.get(name)
-            default = str(default_value) if default_value is not None else None
-            source = "defaults.toml" if default is not None else "no default"
-        train.add_argument(
-            f"--{name.replace('_', '-')}",
-            type=convert,
-            default=default,
-            help=f"{help_text} [{source}]",
-        )
+    monitor = commands.add_parser(
+        "monitor",
+        allow_abbrev=False,
+        parents=[common],
+        help="Serve the TensorBoard dashboard on localhost",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        epilog="Example: uv run rrt monitor --log-dir output/tensorboard --port 6006",
+    )
+    with files("rrt").joinpath("defaults.toml").open("rb") as file:
+        built_in = tomllib.load(file)
+    for command, section, options in (
+        (train, "train", _TRAIN_OPTIONS),
+        (train, "monitor", (_LOG_DIR,)),
+        (monitor, "monitor", _MONITOR_OPTIONS),
+    ):
+        local = config.get(section, {})
+        for name, convert, help_text in options:
+            env_name = f"RRT_{name.upper()}"
+            default = os.environ.get(env_name)
+            if default is not None:
+                source = env_name
+            elif name in local:
+                default = str(local[name])
+                source = str(config_path)
+            else:
+                value = built_in[section].get(name)
+                default = str(value) if value is not None else None
+                source = "built-in" if default is not None else "no default"
+            # Argparse help interpolates percent signs.
+            source_label = source.replace("%", "%%")
+            command.add_argument(
+                f"--{name.replace('_', '-')}",
+                type=convert,
+                default=default,
+                help=f"{help_text} [{source_label}]",
+            )
     return parser
 
 
-def _execution_backend(requested: str) -> tuple[Backend, torch.device]:
-    has_triton = torch.cuda.is_available() and importlib.util.find_spec("triton") is not None
-    if requested == "triton" or (requested == "auto" and has_triton):
-        if not has_triton:
-            raise ValueError("Triton needs an available CUDA device and the Triton package")
-        return "triton", torch.device("cuda")
-    if requested in ("auto", "torch"):
-        return "torch", torch.device("cpu")
-    raise ValueError("backend must be auto, torch, or triton")
+def _training_device(requested: str) -> torch.device:
+    import torch
+
+    if requested == "auto":
+        return torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    if requested == "cuda" and not torch.cuda.is_available():
+        raise ValueError("CUDA is unavailable; use --device cpu or a CUDA workspace")
+    if requested == "mps" and not torch.backends.mps.is_available():
+        raise ValueError("MPS is unavailable; use --device cpu or a compatible Mac")
+    if requested not in ("cpu", "cuda", "mps"):
+        raise ValueError("device must be auto, cpu, cuda, or mps")
+    return torch.device(requested)
 
 
 def _save(model: RRT, destination: Path) -> None:
+    import torch
+
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=destination.parent) as temporary:
         torch.save(
@@ -86,7 +199,26 @@ def _save(model: RRT, destination: Path) -> None:
         os.link(temporary.name, destination)
 
 
-def _train(args: argparse.Namespace) -> None:
+def _corpus_path(args: argparse.Namespace, console: Console) -> Path | None:
+    if args.input is not None:
+        return Path(args.input).expanduser()
+    if args.non_interactive or not (sys.stdin.isatty() and sys.stderr.isatty()):
+        return None
+    choice = Prompt.ask("Corpus", choices=["file", "demo"], default="file", console=console)
+    if choice == "demo":
+        return None
+    path = Prompt.ask("Text corpus path", console=console).strip()
+    if not path:
+        raise ValueError("enter a corpus path, or select demo to use the example corpus")
+    return Path(path).expanduser()
+
+
+def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> None:
+    import torch
+    from torch.utils.tensorboard import SummaryWriter
+
+    from .training import RRT, train_batch
+
     if min(args.steps, args.batch_size) < 1 or args.sequence_length < 2:
         raise ValueError("steps and batch size must be positive; sequence length must be at least 2")
     if not 0 <= args.seed < 1 << 63:
@@ -95,57 +227,132 @@ def _train(args: argparse.Namespace) -> None:
         raise ValueError("learning rate must be finite and positive")
     if args.feedback not in ("none", "hamming"):
         raise ValueError("feedback must be none or hamming")
-    destination: Path = args.output
+    if args.backend not in ("auto", "torch", "eager"):
+        raise ValueError("backend must be torch (compiled) or eager; use --device cuda for a GPU")
+    if args.max_updates < 0 or not math.isfinite(args.timeout_penalty) or args.timeout_penalty <= 0:
+        raise ValueError("max updates must be nonnegative and timeout penalty finite and positive")
+    destination: Path = args.output.expanduser()
     if destination.exists():
         raise ValueError(f"{destination} already exists; choose a new --output path")
 
-    raw = args.input.read_bytes() if args.input is not None else bytes((1, 2, 3, 4)) * 4096
+    input_path = _corpus_path(args, console)
+    raw = input_path.read_bytes() if input_path is not None else bytes((1, 2, 3, 4)) * 4096
     if len(raw) < args.sequence_length:
         raise ValueError("the byte corpus must contain at least --sequence-length bytes")
     corpus = torch.frombuffer(bytearray(raw), dtype=torch.uint8)
     window = torch.arange(args.sequence_length)
-    backend, device = _execution_backend(args.backend)
+    device = _training_device(args.device)
     model = RRT(args.width, stop=args.stop).to(device)
+    execution = "compiled Torch" if args.backend != "eager" else "eager Torch"
+    if args.backend != "eager":
+        model.compile(fullgraph=True)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
     data_rng = torch.Generator(device="cpu").manual_seed(args.seed)
     rollout_rng = torch.Generator(device=device).manual_seed(args.seed ^ 0x525254)
-    matrix_rng = random.Random(args.seed)
-    print(f"Training on {len(raw)} bytes with the {backend} backend", file=sys.stderr)
-    for step in range(1, args.steps + 1):
-        offsets = torch.randint(
-            len(raw) - args.sequence_length + 1, (args.batch_size, 1), generator=data_rng
+    log_root: Path = args.log_dir.expanduser().resolve()
+    log_root.mkdir(parents=True, exist_ok=True)
+    run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=log_root))
+    corpus_label = str(input_path) if input_path is not None else "built-in demo"
+    if colorful:
+        plan = Table.grid(padding=(0, 2))
+        plan.add_column(style="bold cyan")
+        for label, value in (
+            ("Corpus", f"{corpus_label} ({len(raw):,} bytes)"),
+            ("Backend", f"{execution} ({device})"),
+            ("Checkpoint", str(destination)),
+            ("TensorBoard run", str(run_dir)),
+        ):
+            plan.add_row(label, Text(value))
+        console.print(Panel(plan, title="RRT training", border_style="cyan"))
+    else:
+        print(
+            f"Training on {corpus_label} ({len(raw):,} bytes) with {execution} ({device})",
+            file=sys.stderr,
         )
-        batch = corpus[offsets + window].to(device)
-        estimate = train_batch(
-            model,
-            optimizer,
-            batch,
-            max_updates=args.max_updates,
-            generator=rollout_rng,
-            backend=backend,
-            matrix_seed=matrix_rng.getrandbits(63),
-            feedback=args.feedback == "hamming",
-            timeout_penalty=args.timeout_penalty,
-        )
-        if step == 1 or step % 10 == 0 or step == args.steps:
-            hamming = f"{estimate.mean_hamming:.3f}" if estimate.mean_hamming is not None else "n/a"
-            print(
-                f"step {step}/{args.steps}  loss {estimate.loss:.3f}  "
-                f"bit errors/byte {hamming}  timeouts {estimate.timeouts}/{args.batch_size}",
-                file=sys.stderr,
+        print(f"TensorBoard run: {run_dir}", file=sys.stderr)
+    monitor_args = ["uv", "run", "rrt", "monitor", "--log-dir", str(log_root)]
+    if hasattr(args, "config"):
+        monitor_args.extend(["--config", str(args.config)])
+    console.print(Text(f"Monitor: {shlex.join(monitor_args)}"), soft_wrap=True)
+    with SummaryWriter(log_dir=str(run_dir), flush_secs=2) as writer, Progress(
+        TextColumn("[bold]{task.description}"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        TextColumn("[cyan]{task.fields[metrics]}"),
+        TimeRemainingColumn(),
+        console=console,
+        disable=not colorful,
+    ) as progress:
+        task = progress.add_task("Training", total=args.steps, metrics="starting")
+        for step in range(1, args.steps + 1):
+            offsets = torch.randint(
+                len(raw) - args.sequence_length + 1, (args.batch_size, 1), generator=data_rng
             )
+            batch = corpus[offsets + window].to(device)
+            estimate = train_batch(
+                model,
+                optimizer,
+                batch,
+                max_updates=args.max_updates,
+                generator=rollout_rng,
+                feedback=args.feedback == "hamming",
+                timeout_penalty=args.timeout_penalty,
+            )
+            writer.add_scalar("train/sequence_loss", estimate.loss, step)
+            writer.add_scalar("train/timeout_rate", estimate.timeouts / args.batch_size, step)
+            writer.add_scalar("train/completed_predictions", estimate.predictions, step)
+            writer.add_scalar("train/matrix_draws", estimate.matrix_draws, step)
+            if estimate.mean_hamming is not None:
+                writer.add_scalar("train/hamming_bits_per_byte", estimate.mean_hamming, step)
+            hamming = f"{estimate.mean_hamming:.3f}" if estimate.mean_hamming is not None else "n/a"
+            metrics = (
+                f"loss {estimate.loss:.3f}  bit errors/byte {hamming}  "
+                f"timeouts {estimate.timeouts}/{args.batch_size}"
+            )
+            progress.update(task, completed=step, metrics=metrics)
+            if not colorful and (step == 1 or step % 10 == 0 or step == args.steps):
+                print(f"step {step}/{args.steps}  {metrics}", file=sys.stderr)
     _save(model, destination)
+    console.print(Text("Checkpoint saved.", style="bold green" if colorful else ""))
     print(destination)
 
 
-def main() -> None:
-    """Parse the single RRT CLI and report actionable input errors."""
-    parser = _parser()
-    args = parser.parse_args()
-    if args.command is None:
-        parser.print_help()
-        return
+def _monitor(args: argparse.Namespace, console: Console) -> NoReturn:
+    if not 1 <= args.port <= 65535:
+        raise ValueError("port must be between 1 and 65535")
+    log_root: Path = args.log_dir.expanduser().resolve()
+    log_root.mkdir(parents=True, exist_ok=True)
+    console.print(
+        Text(f"TensorBoard: http://127.0.0.1:{args.port}  (logs: {log_root})"), soft_wrap=True
+    )
+    os.execv(
+        sys.executable,
+        [
+            sys.executable, "-m", "tensorboard.main", "--logdir", str(log_root),
+            "--host", "127.0.0.1", "--port", str(args.port),
+        ],
+    )
+
+
+def main() -> int:
+    """Run the requested RRT command, or show help when no command is given."""
+    argv = sys.argv[1:]
+    colorful = _color_terminal(sys.stderr)
+    console = Console(stderr=True, force_terminal=colorful)
     try:
-        _train(args)
+        config_path, config = _read_config(argv)
+        parser = _parser(config_path, config)
+        args = parser.parse_args(argv)
+        if args.command is None:
+            parser.print_help()
+        elif args.command == "train":
+            _train(args, console, colorful=colorful)
+        else:
+            _monitor(args, console)
+    except (EOFError, KeyboardInterrupt):
+        console.print("Interrupted.")
+        return 130
     except (OSError, ValueError) as exc:
-        parser.error(str(exc))
+        console.print(Text(f"rrt: error: {exc}", style="bold red" if colorful else ""))
+        return 2
+    return 0

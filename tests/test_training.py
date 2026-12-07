@@ -76,6 +76,26 @@ class TestTraining(unittest.TestCase):
         estimate = model.estimate(batch, max_updates=0, generator=torch.Generator().manual_seed(4))
         self.assertAlmostEqual(estimate.gradients["S0"][0, 0].item(), -0.5, delta=0.02)
 
+    def test_s4_compiled_update_matches_eager_with_same_seed(self) -> None:
+        model = RRT(2)
+        _pin(model, "S0", [1, 0])
+        _pin(model, "b", [3, 1])
+        _pin(model, "u", [0, 1])
+        with torch.no_grad():
+            model.logits["A"][-1].fill_(-100.0)
+        batch = torch.tensor([[1, 2, 3], [0, 2, 4]], dtype=torch.uint8)
+        eager = model.estimate(batch, max_updates=2, generator=torch.Generator().manual_seed(5))
+
+        # Check full graph capture without requiring a native compiler in the test environment.
+        model.compile(backend="aot_eager", fullgraph=True)
+        compiled = model.estimate(batch, max_updates=2, generator=torch.Generator().manual_seed(5))
+        self.assertGreater(compiled.matrix_draws, 0)
+        self.assertEqual(compiled.matrix_draws, eager.matrix_draws)
+        self.assertEqual(compiled.loss, eager.loss)
+        self.assertEqual(compiled.timeouts, eager.timeouts)
+        for name, gradient in eager.gradients.items():
+            torch.testing.assert_close(compiled.gradients[name], gradient)
+
     @unittest.skipUnless(
         torch.cuda.is_available() and importlib.util.find_spec("triton") is not None,
         "requires CUDA and Triton",

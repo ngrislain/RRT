@@ -1,0 +1,12 @@
+# Optional project defaults. Paths are relative to the working directory.
+# Flags and RRT_* environment variables override this file.
+[train]
+# input = "corpus.txt"
+# device = "cuda"  # Use "mps" for an Apple GPU. "auto" selects CUDA or CPU.
+# backend = "torch"  # Compiled PyTorch; "eager" skips compilation.
+# steps = 1000
+# output = "output/model.pt"
+
+[monitor]
+# log_dir = "output/tensorboard"  # Shared by training and monitoring.
+# port = 6006

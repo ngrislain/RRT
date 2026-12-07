@@ -120,10 +120,9 @@ class RRT(nn.Module):
                     break
                 matrix_draws += active.sum()
                 seed = (matrix_seed + step * max_updates + iteration) % (1 << 63)
-                state = self._update(
-                    probabilities["A"], state, active, scores["A"], generator, backend, seed
+                state, active = self._update(
+                    probabilities["A"], state, active, scores["A"], u, generator, backend, seed
                 )
-                active = active & (_row_times_state(u, state) != self.stop)
 
             completed = alive & ~active
             output = _row_times_state(v, state)
@@ -151,10 +150,29 @@ class RRT(nn.Module):
     def _draw(
         self, p: Tensor, score: Tensor, active: Tensor, generator: torch.Generator
     ) -> Tensor:
-        bits = torch.rand(score.shape, dtype=p.dtype, device=p.device, generator=generator) < p
+        uniforms = torch.rand(score.shape, dtype=p.dtype, device=p.device, generator=generator)
+        return self._pack_draw(p, uniforms, score, active)
+
+    def _pack_draw(self, p: Tensor, uniforms: Tensor, score: Tensor, active: Tensor) -> Tensor:
+        bits = uniforms < p
         mask = active.reshape((-1,) + (1,) * p.ndim)
         score.add_((bits.to(p.dtype) - p) * mask)
         return (bits * self.bit_weights).sum(dim=-1, dtype=torch.int32)
+
+    def forward(
+        self,
+        p: Tensor,
+        uniforms: Tensor,
+        state: Tensor,
+        active: Tensor,
+        score: Tensor,
+        stop_row: Tensor,
+    ) -> tuple[Tensor, Tensor]:
+        """Sample one matrix, update its score, and test STOP for active trajectories."""
+        matrix = self._pack_draw(p, uniforms, score, active)
+        updated = (matrix * state[:, None, :]).sum(dim=-1, dtype=torch.int32) & 255
+        state = torch.where(active[:, None], updated, state)
+        return state, active & (_row_times_state(stop_row, state) != self.stop)
 
     def _update(
         self,
@@ -162,17 +180,22 @@ class RRT(nn.Module):
         state: Tensor,
         active: Tensor,
         score: Tensor,
+        stop_row: Tensor,
         generator: torch.Generator,
         backend: Backend,
         seed: int,
-    ) -> Tensor:
+    ) -> tuple[Tensor, Tensor]:
         if backend == "triton":
             from ._triton import sample_matvec
 
-            return sample_matvec(p, state, active, score, seed)
-        matrix = self._draw(p, score, active, generator)
-        updated = (matrix * state[:, None, :]).sum(dim=-1, dtype=torch.int32) & 255
-        return torch.where(active[:, None], updated, state)
+            state = sample_matvec(p, state, active, score, seed)
+            return state, active & (_row_times_state(stop_row, state) != self.stop)
+        # Keep the seeded Generator and the variable-length loop outside the graph.
+        uniforms = torch.rand(score.shape, dtype=p.dtype, device=p.device, generator=generator)
+        next_state: Tensor
+        still_active: Tensor
+        next_state, still_active = self(p, uniforms, state, active, score, stop_row)
+        return next_state, still_active
 
 
 def _row_times_state(row: Tensor, state: Tensor) -> Tensor:

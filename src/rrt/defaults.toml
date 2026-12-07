@@ -9,5 +9,10 @@ learning_rate = 0.01
 timeout_penalty = 1.0
 feedback = "none"
 seed = 0
-backend = "auto"
+backend = "torch"
+device = "auto"
 output = "output/rrt.pt"
+
+[monitor]
+log_dir = "output/tensorboard"
+port = 6006
