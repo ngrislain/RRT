@@ -237,6 +237,89 @@ $$
 
 A descent step increases the logit of the correct output bit.
 
+## Proposed online reward maximization
+
+Maintain $B$ parallel rollouts, called lanes. Each live lane consumes the
+next byte of its own contiguous text segment on each training tick. Keep
+its byte state across ticks. Choose $K$ lanes to renew per tick on a fixed
+round-robin schedule, independent of the model's draws and rewards. For
+example, if $K$ divides $B$, stagger groups of $K$ so each lane is renewed
+every $H=B/K$ ticks. On renewal, sample a fresh $S_0$ from the current
+logits and clear the lane's eligibility trace and feedback byte. The
+shared logits, reward average, and gradient average persist.
+
+Let $r_{i,t}=8-d_H(y_{i,t},x_{i,t+1})$ when lane $i$ emits a byte. A
+timeout incurs $r_{i,t}=-\lambda$ once; the lane earns zero and makes no
+more draws until its scheduled renewal. Thus every scheduled tick counts
+toward the objective, even if a lane stops predicting early. For fixed
+parameters, the objective is expected return per tick: the expected total
+reward over an $H$-tick segment divided by $H$. This is the bounded-window
+objective above, normalized by segment length.
+
+### Reward average and eligibility traces
+
+Let $z_{i,t}$ be the score of all Bernoulli draws made by lane $i$ on tick
+$t$, including $S_0$ on its renewal tick. For each draw, the score is
+$(B_{d,j}-p_{d,j})\nabla_\theta\eta_{d,j}$. A lane with no draws has
+$z_{i,t}=0$. Maintain a global reward EWMA $\bar r_t$ and a per-lane
+eligibility trace $e_{i,t}$:
+
+$$
+\begin{aligned}
+e_{i,t} &= \gamma e_{i,t-1} + z_{i,t}, \qquad 0\le\gamma\le 1,\\
+\widehat g_t &= \frac{1}{B}\sum_{i=1}^{B}(r_{i,t}-b_i)e_{i,t},\\
+\bar r_t &= \beta_r\bar r_{t-1}+(1-\beta_r)\frac{1}{B}\sum_{i=1}^{B}r_{i,t},
+\qquad 0\le\beta_r<1.
+\end{aligned}
+$$
+
+On renewal, set $e_{i,t-1}=0$ and take $b_i=\bar r_{t-1}$ **before**
+sampling the new $S_0$. Hold $b_i$ fixed until that lane's next renewal.
+The global reward average still updates every tick. The frozen baseline is
+known before every draw credited by the trace, and each draw has zero
+conditional mean score. Using the latest global average directly can bias
+the estimate: it may already contain rewards produced by those earlier draws.
+Likewise, keep the trace
+on timed-out lanes until their scheduled renewal, so applying the baseline
+does not depend on whether the lane's own draws caused a timeout. The
+reward average is a learning baseline; the optional reward byte fed into
+the model is still the previous prediction's reward.
+
+For fixed logits and $\gamma=1$, the trace equals the sum of scores since
+renewal. Within one segment, causality gives
+
+$$
+\nabla_\theta\,\frac{1}{H}\mathbb E_\theta\!\left[\sum_{t=1}^H r_t\right]
+=\frac{1}{H}\mathbb E_\theta\!\left[
+ \sum_{t=1}^{H}(r_t-b)\sum_{s=1}^{t}z_s\right].
+$$
+
+Future draws have zero conditional mean score, so they contribute nothing
+to an earlier reward. The frozen baseline also contributes zero in
+expectation. With $\gamma<1$, a reward weights a score from $k$ ticks ago
+by $\gamma^k$. This reduces long-range credit and generally biases the
+estimate of the undiscounted objective. For example, $\gamma=2^{-1/h}$
+sets the eligibility half-life to $h$ ticks.
+
+### Gradient average and parameter updates
+
+Maintain an EWMA $m_t$ of the per-tick estimates and use it for ascent:
+
+$$
+m_t=\beta_g m_{t-1}+(1-\beta_g)\widehat g_t,\qquad
+\theta_{t+1}=\theta_t+\alpha\,m_t,\qquad 0\le\beta_g<1.
+$$
+
+The trace decay controls credit within a lane; $\beta_r$ and $\beta_g$
+control smoothing of the baseline and optimizer across ticks. Both EWMA
+coefficients can also be set by half-life. If using Adam, its first moment can
+serve as the gradient EWMA: feed it the raw estimate with the sign
+reversed for descent. When parameters update mid-segment, some scores
+in the trace were computed under earlier parameters. The fixed-parameter
+derivation is exact; slow online updates make this a tracking
+approximation. To retain the fixed-parameter estimator, keep parameters
+fixed for the rollouts used in each update.
+
 ## Run and monitor from the CLI
 
 ### Download a standard text corpus
