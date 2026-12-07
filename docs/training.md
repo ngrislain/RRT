@@ -282,9 +282,26 @@ uv run rrt train --input corpus.txt --output output/model.pt
 Training reads bytes with no text decoding or newline conversion. For a
 file, it uses a memory map and samples uniformly chosen fixed-length windows.
 With `--input -`, it reads one batch at a time from stdin using consecutive,
-non-overlapping windows. Increase `--steps` to consume more of the stream:
-each update reads `--batch-size` × `--sequence-length` bytes. A stream that
-ends before the requested steps finish produces an error without a checkpoint.
+non-overlapping windows. By default, it runs 30 updates and reads
+`--batch-size` × `--sequence-length` bytes per update. A stream that ends
+before the requested `--steps` finish produces an error without a checkpoint.
+
+To train on the full stream, use `--until-eof` in place of a step limit:
+
+```sh
+set -o pipefail
+uv run rrt data --corpus wikipedia --language en --no-cache |
+  uv run rrt train --input - --until-eof --output output/wikipedia-en-full.pt
+```
+
+In this mode, training processes the final partial batch if it contains
+complete windows and discards any trailing bytes shorter than one window.
+The checkpoint is saved after EOF. `pipefail` surfaces download or checksum
+errors from the producer; the trainer sees EOF on stdin even if the producer
+fails. For a checkpoint from a verified complete dump, check that the
+pipeline succeeded. Streaming progress reports how many bytes the trainer
+has read.
+
 `--sequence-length` counts bytes, including the last target. If the corpus is unspecified in a
 terminal, the CLI offers a choice of a file or a repeating demo corpus.
 With redirected input or `--non-interactive`, an unspecified corpus uses
@@ -304,11 +321,12 @@ In another terminal, start the dashboard:
 uv run rrt monitor
 ```
 
-Open <http://127.0.0.1:6006>. Each training run writes TensorBoard events to
-a separate subdirectory under `output/tensorboard`. The dashboard plots
-penalized sequence loss, Hamming bits per successful prediction, timeout
-rate, completed predictions, and matrix draws. If a batch emits no
-predictions, it has no Hamming sample. For a different log root, set
+Open <http://127.0.0.1:6006>. Terminal progress shows the mean reward per
+emitted byte (out of 8), the mean sequence return including timeout penalties,
+and the number of timeouts. TensorBoard logs these reward metrics as well as
+sequence loss, Hamming errors per emitted byte, timeout rate, completed
+predictions, and matrix draws. A batch that emits no predictions has
+no per-byte reward or Hamming sample. For a different log root, set
 `[monitor].log_dir` in `rrt.toml` or pass the same `--log-dir` to training and
 monitoring. The standalone TensorBoard package reads the events while
 PyTorch continues training.

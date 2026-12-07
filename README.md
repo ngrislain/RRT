@@ -4,15 +4,22 @@ Reinforced Random Transition
 
 ## Train and monitor a next-byte predictor
 
+Stream the full English Wikipedia article dump into training:
+
 ```sh
-uv run rrt
-uv run rrt data --corpus wikipedia --language fr --no-cache |
-  uv run rrt train --input - --output output/model.pt
+set -o pipefail
+uv run rrt data --corpus wikipedia --language en --no-cache |
+  uv run rrt train --input - --until-eof --output output/wikipedia-en-full.pt
 ```
 
-Use `--corpus wikipedia --language en` or `--language fr` for the official
-Wikipedia article dumps. `--no-cache` streams UTF-8 article bodies with wiki
-markup to stdout. Without it, `rrt data` caches the text in the git-ignored
+Use `--language fr` and a different checkpoint path for French Wikipedia.
+`--until-eof` trains until the stream ends and then saves the checkpoint.
+Without it, the default is 30 updates (4,320 bytes at the default batch and
+window sizes). `pipefail` makes the pipeline report a download or checksum
+failure.
+
+`--no-cache` streams UTF-8 article bodies with wiki markup directly to
+training. Without it, `rrt data` caches the text in the git-ignored
 `.cache/data/` directory and prints the file path. For a smaller corpus,
 choose `wikipedia-opus` (the default) or `tatoeba`.
 

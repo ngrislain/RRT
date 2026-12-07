@@ -58,11 +58,23 @@ class TestCli(unittest.TestCase):
             self.assertEqual(training.stdout.strip(), "model.pt")
             self.assertTrue((root / "model.pt").is_file())
             self.assertIn("corpus text.txt", training.stderr)
+            self.assertIn("reward/byte", training.stderr)
+            self.assertIn("sequence return", training.stderr)
             self.assertNotIn("\x1b", training.stderr)
             (run_dir,) = (root / "metrics").iterdir()
             events = event_accumulator.EventAccumulator(str(run_dir)).Reload()
             for tag in ("sequence_loss", "timeout_rate", "completed_predictions", "matrix_draws"):
                 self.assertEqual([event.step for event in events.Scalars(f"train/{tag}")], [1, 2])
+            losses = events.Scalars("train/sequence_loss")
+            returns = events.Scalars("train/sequence_return")
+            self.assertEqual([event.step for event in returns], [1, 2])
+            for loss, sequence_return in zip(losses, returns, strict=True):
+                self.assertAlmostEqual(sequence_return.value, 24 - loss.value)
+            errors = events.Scalars("train/hamming_bits_per_byte")
+            rewards = events.Scalars("train/reward_per_predicted_byte")
+            for error, reward in zip(errors, rewards, strict=True):
+                self.assertEqual(reward.step, error.step)
+                self.assertAlmostEqual(reward.value, 8 - error.value, places=6)
 
     def test_s5_redirected_input_uses_demo_without_prompting(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -162,3 +174,18 @@ class TestCli(unittest.TestCase):
             self.assertEqual(short.returncode, 2, short.stderr.decode())
             self.assertIn(b"stdin ended before batch 2/2", short.stderr)
             self.assertFalse((Path(tmp) / "short.pt").exists())
+
+            whole = subprocess.run(
+                [
+                    *command, "--steps", "1", "--batch-size", "2", "--until-eof",
+                    "--output", "whole.pt", "--log-dir", "whole-logs",
+                ],
+                cwd=tmp, env=env, input=b"abcdefghijklm", capture_output=True, timeout=30,
+                check=False,
+            )
+            self.assertEqual(whole.returncode, 0, whole.stderr.decode())
+            self.assertIn(b"Read 13 bytes from stdin.", whole.stderr)
+            self.assertTrue((Path(tmp) / "whole.pt").is_file())
+            (run_dir,) = (Path(tmp) / "whole-logs").iterdir()
+            events = event_accumulator.EventAccumulator(str(run_dir)).Reload()
+            self.assertEqual([e.step for e in events.Scalars("train/sequence_return")], [1, 2])

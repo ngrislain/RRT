@@ -11,6 +11,7 @@ import sys
 import tempfile
 import tomllib
 from importlib.resources import files
+from itertools import count
 from pathlib import Path
 from typing import TYPE_CHECKING, NoReturn, TextIO
 
@@ -143,6 +144,10 @@ def _parser(config_path: Path, config: dict[str, dict[str, object]]) -> argparse
     train.add_argument(
         "--non-interactive", action="store_true", help="Never prompt for a corpus"
     )
+    train.add_argument(
+        "--until-eof", action="store_true",
+        help="With --input -, train until the stream ends instead of using --steps",
+    )
     monitor = commands.add_parser(
         "monitor",
         allow_abbrev=False,
@@ -260,7 +265,9 @@ def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> Non
 
     from .training import RRT, train_batch
 
-    if min(args.steps, args.batch_size) < 1 or args.sequence_length < 2:
+    if (
+        (not args.until_eof and args.steps < 1) or args.batch_size < 1 or args.sequence_length < 2
+    ):
         raise ValueError("steps and batch size must be positive; sequence length must be at least 2")
     if not 0 <= args.seed < 1 << 63:
         raise ValueError("seed must be between 0 and 2^63−1")
@@ -278,6 +285,8 @@ def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> Non
 
     input_path = _corpus_path(args, console)
     streaming = input_path == Path("-")
+    if args.until_eof and not streaming:
+        raise ValueError("--until-eof requires --input -")
     if streaming and sys.stdin.isatty():
         raise ValueError("--input - requires corpus bytes on stdin")
     corpus = None if streaming else _corpus_bytes(input_path, args.sequence_length)
@@ -317,6 +326,8 @@ def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> Non
     if hasattr(args, "config"):
         monitor_args.extend(["--config", str(args.config)])
     console.print(Text(f"Monitor: {shlex.join(monitor_args)}"), soft_wrap=True)
+    bytes_read = 0
+    total_steps = None if args.until_eof else args.steps
     with SummaryWriter(log_dir=str(run_dir), flush_secs=2) as writer, Progress(
         TextColumn("[bold]{task.description}"),
         BarColumn(),
@@ -326,19 +337,28 @@ def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> Non
         console=console,
         disable=not colorful,
     ) as progress:
-        task = progress.add_task("Training", total=args.steps, metrics="starting")
+        task = progress.add_task("Training", total=total_steps, metrics="starting")
         batch_bytes = args.batch_size * args.sequence_length
-        for step in range(1, args.steps + 1):
+        steps = count(1) if total_steps is None else range(1, total_steps + 1)
+        for step in steps:
             if corpus is None:
-                raw = sys.stdin.buffer.read(batch_bytes)
-                if len(raw) != batch_bytes:
+                raw = bytearray(sys.stdin.buffer.read(batch_bytes))
+                bytes_read += len(raw)
+                if total_steps is None:
+                    windows, trailing = divmod(len(raw), args.sequence_length)
+                    if windows == 0:
+                        if step == 1:
+                            raise ValueError("stdin must contain at least --sequence-length bytes")
+                        progress.update(task, total=step - 1)
+                        break
+                    if trailing:
+                        del raw[-trailing:]
+                elif len(raw) != batch_bytes:
                     raise ValueError(
-                        f"stdin ended before batch {step}/{args.steps}; "
+                        f"stdin ended before batch {step}/{total_steps}; "
                         "provide more data or lower --steps, --batch-size, or --sequence-length"
                     )
-                batch = torch.frombuffer(bytearray(raw), dtype=torch.uint8).reshape(
-                    args.batch_size, args.sequence_length
-                )
+                batch = torch.frombuffer(raw, dtype=torch.uint8).reshape(-1, args.sequence_length)
             else:
                 offsets = torch.randint(
                     corpus_size - args.sequence_length + 1, (args.batch_size, 1), generator=data_rng
@@ -353,20 +373,30 @@ def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> Non
                 feedback=args.feedback == "hamming",
                 timeout_penalty=args.timeout_penalty,
             )
+            sequence_return = 8 * (args.sequence_length - 1) - estimate.loss
             writer.add_scalar("train/sequence_loss", estimate.loss, step)
-            writer.add_scalar("train/timeout_rate", estimate.timeouts / args.batch_size, step)
+            writer.add_scalar("train/sequence_return", sequence_return, step)
+            writer.add_scalar("train/timeout_rate", estimate.timeouts / len(batch), step)
             writer.add_scalar("train/completed_predictions", estimate.predictions, step)
             writer.add_scalar("train/matrix_draws", estimate.matrix_draws, step)
+            reward_label = "n/a"
             if estimate.mean_hamming is not None:
+                reward = 8 - estimate.mean_hamming
+                reward_label = f"{reward:.3f}/8"
                 writer.add_scalar("train/hamming_bits_per_byte", estimate.mean_hamming, step)
-            hamming = f"{estimate.mean_hamming:.3f}" if estimate.mean_hamming is not None else "n/a"
+                writer.add_scalar("train/reward_per_predicted_byte", reward, step)
             metrics = (
-                f"loss {estimate.loss:.3f}  bit errors/byte {hamming}  "
-                f"timeouts {estimate.timeouts}/{args.batch_size}"
+                f"reward/byte {reward_label}  sequence return {sequence_return:.3f}  "
+                f"timeouts {estimate.timeouts}/{len(batch)}"
             )
+            if streaming:
+                metrics += f"  bytes read {bytes_read:,}"
             progress.update(task, completed=step, metrics=metrics)
-            if not colorful and (step == 1 or step % 10 == 0 or step == args.steps):
-                print(f"step {step}/{args.steps}  {metrics}", file=sys.stderr)
+            if not colorful and (step == 1 or step % 10 == 0 or step == total_steps):
+                step_label = str(step) if total_steps is None else f"{step}/{total_steps}"
+                print(f"step {step_label}  {metrics}", file=sys.stderr)
+    if streaming:
+        console.print(f"Read {bytes_read:,} bytes from stdin.", soft_wrap=True)
     _save(model, destination)
     console.print(Text("Checkpoint saved.", style="bold green" if colorful else ""))
     print(destination)

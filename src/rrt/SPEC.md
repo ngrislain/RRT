@@ -27,14 +27,17 @@ same seed.
 
 **S5 — CLI.** `rrt train` samples raw overlapping byte windows from a
 memory-mapped file or a built-in corpus. `--input -` reads sequential
-non-overlapping windows from stdin, at most one batch at a time; premature
-EOF prevents checkpoint creation. Flags override `RRT_*` environment variables, then `rrt.toml`,
+non-overlapping windows from stdin, at most one batch at a time. Premature
+EOF prevents checkpoint creation for fixed-step runs. `--until-eof`
+trains on all complete windows, including a partial final batch. Flags
+override `RRT_*` environment variables, then `rrt.toml`,
 then packaged defaults. A missing corpus is prompted for only in a
 terminal unless prompting is disabled; non-interactive invocations use
 the demo instead. A successful run saves the state dict, width, and
 stop byte to a new checkpoint path and writes per-update TensorBoard
-scalars in a new run directory. `rrt monitor` serves the shared log root
-on loopback.
+scalars in a new run directory, including mean sequence return and mean
+reward per emitted byte when a prediction exists. `rrt monitor` serves
+the shared log root on loopback.
 
 **S6 — Corpus data.** `rrt data` fetches official dated Wikipedia dumps or
 the pinned OPUS Wikipedia and Tatoeba sentence corpora in English (`en`)

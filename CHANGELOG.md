@@ -7,7 +7,9 @@
 - `rrt data` streams or caches English and French article dumps from
   Wikimedia and smaller sentence corpora from OPUS.
 - `rrt train --input -` consumes sequential batches from stdin; file
-  inputs are memory-mapped.
+  inputs are memory-mapped. `--until-eof` trains on the entire stdin stream.
+- Training progress and TensorBoard report the reward per emitted byte and
+  the mean sequence return.
 
 ## [0.2.0] — 2026-12-07
 
