@@ -251,8 +251,8 @@ rules for a task remains a separate design problem.
 
 The reward byte changes the state through $c_t r_t$. A learning mechanism
 would also need to specify how feedback changes the Bernoulli probabilities.
-The [training guide](training.md) derives a proposed online REINFORCE
-update for shared Bernoulli logits.
+The [training guide](training.md) derives the online REINFORCE update
+for shared Bernoulli logits, including scheduled budgets and lane reboots.
 
 ## Implementation option: sample inside a Triton kernel
 

@@ -49,3 +49,22 @@ member byte for byte. By default, it prints the versioned file path in
 replaces the file after a successful download. `--no-cache` writes to
 stdout without reading or writing the cache. S5 configuration precedence
 also applies to data settings.
+
+**S7 — Online rollout and credit.** `OnlineTrainer.predict` consumes one
+observed byte and returns a majority-vote prediction or abstains. `score`
+consumes the next real byte and credits the pending forecast. All lanes
+boot initially; after that they independently reboot at the scheduled
+rate. Each live lane gets its own scheduled matrix cap. A timed-out lane
+is penalized once and idles until reboot. Eligibility traces clear on
+reboots and fixed-logit optimizer block boundaries. Discounting starts
+at one on each such boundary. The baseline uses past rewards and
+subtracts from the current draw score. `finish` applies the last
+partial block without scoring an unmatched forecast.
+
+**S8 — Online CLI.** `rrt online` reads a file or stdin byte by byte up
+to EOF or `--max-bytes`. It accepts a constant or increasing `byte:value`
+milestones starting at zero for `--max-updates` and
+`--restart-probability`. Rates must lie in `(0, 1]`; caps can be zero.
+Milestones take effect after the specified number of targets are scored.
+The command uses S5 configuration precedence and checkpoint safety, and
+logs online metrics and active schedules to TensorBoard.

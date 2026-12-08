@@ -39,6 +39,36 @@ def _rrt(cwd: Path, *args: str, **settings: str) -> subprocess.CompletedProcess[
 
 
 class TestCli(unittest.TestCase):
+    def test_s8_online_stream_uses_both_schedules_and_scores_the_final_byte(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "rrt.toml").write_text(
+                '[online]\nmax_updates = "0:0,2:3"\n'
+                'restart_probability = "0:1,1:0.5,3:0.125"\n'
+                'lanes = 2\nblock_size = 3\nbackend = "eager"\n',
+                encoding="utf-8",
+            )
+            env = {key: value for key, value in os.environ.items() if not key.startswith("RRT_")}
+            command = [
+                sys.executable, "-c", "from rrt.cli import main; raise SystemExit(main())",
+                "online", "--input", "-", "--max-bytes", "5", "--log-every", "1",
+            ]
+            result = subprocess.run(
+                command, cwd=root, env=env, input=b"abcdef", capture_output=True, timeout=30,
+                check=False,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+            self.assertIn(b"Scored 4 next bytes", result.stderr)
+            self.assertTrue((root / "output" / "rrt-online.pt").is_file())
+            (run_dir,) = (root / "output" / "tensorboard").iterdir()
+            events = event_accumulator.EventAccumulator(str(run_dir)).Reload()
+            self.assertEqual([point.step for point in events.Scalars("online/mean_reward")], [1, 2, 3, 4])
+            self.assertEqual([point.value for point in events.Scalars("online/max_updates")], [0, 0, 3, 3])
+            self.assertEqual(
+                [point.value for point in events.Scalars("online/restart_probability")],
+                [1, 0.5, 0.5, 0.125],
+            )
+
     def test_s5_config_precedence_and_tensorboard_scalars(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

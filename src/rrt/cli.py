@@ -10,10 +10,12 @@ import shlex
 import sys
 import tempfile
 import tomllib
+from contextlib import AbstractContextManager, nullcontext
 from importlib.resources import files
+from io import BytesIO
 from itertools import count
 from pathlib import Path
-from typing import TYPE_CHECKING, NoReturn, TextIO
+from typing import TYPE_CHECKING, BinaryIO, NoReturn, TextIO
 
 from rich.console import Console
 from rich.panel import Panel
@@ -32,16 +34,14 @@ from .data import load_corpus
 
 if TYPE_CHECKING:
     import torch
+    from torch.utils.tensorboard import SummaryWriter
 
+    from .online import OnlineReport
     from .training import RRT
 
-_TRAIN_OPTIONS = (
+_MODEL_OPTIONS = (
     ("input", Path, "Corpus file or - for stdin; otherwise prompt or use the demo"),
     ("width", int, "Number of bytes in the model state"),
-    ("steps", int, "Number of optimizer updates"),
-    ("batch_size", int, "Number of independently sampled windows per update"),
-    ("sequence_length", int, "Bytes per window, including the last target byte"),
-    ("max_updates", int, "Maximum matrix draws per input byte"),
     ("stop", int, "Designated stop byte"),
     ("learning_rate", float, "Adam learning rate"),
     ("timeout_penalty", float, "Extra cost of timing out beyond the missed-byte cost"),
@@ -50,6 +50,24 @@ _TRAIN_OPTIONS = (
     ("backend", str, "PyTorch execution mode: torch (compiled) or eager"),
     ("device", str, "Training device: auto (CUDA or CPU), cpu, cuda, or mps (Apple GPU)"),
     ("output", Path, "Destination for the new checkpoint"),
+)
+_TRAIN_OPTIONS = (
+    *_MODEL_OPTIONS,
+    ("steps", int, "Number of optimizer updates"),
+    ("batch_size", int, "Number of independently sampled windows per update"),
+    ("sequence_length", int, "Bytes per window, including the last target byte"),
+    ("max_updates", int, "Maximum matrix draws per input byte"),
+)
+_ONLINE_OPTIONS = (
+    *_MODEL_OPTIONS,
+    ("lanes", int, "Number of independent lanes observing the same byte stream"),
+    ("block_size", int, "Scored bytes per optimizer update"),
+    ("max_updates", str, "Per-lane matrix cap: scalar or milestones like 0:4,1000:8"),
+    ("restart_probability", str, "Independent reboot rate: scalar or 0:0.125,1000:0.015625"),
+    ("discount", float, "Per-byte reward discount within a credit segment"),
+    ("baseline_decay", float, "Decay of each lane's past-reward baseline"),
+    ("max_bytes", int, "Stop after this many input bytes, or 0 for EOF"),
+    ("log_every", int, "Scored bytes between monitoring samples"),
 )
 _LOG_DIR = ("log_dir", Path, "TensorBoard directory containing all runs")
 _MONITOR_OPTIONS = (_LOG_DIR, ("port", int, "Local TensorBoard port"))
@@ -104,13 +122,14 @@ def _read_config(argv: list[str]) -> tuple[Path, dict[str, dict[str, object]]]:
         return path, {}
     allowed = {
         "train": {name for name, _, _ in _TRAIN_OPTIONS},
+        "online": {name for name, _, _ in _ONLINE_OPTIONS},
         "monitor": {name for name, _, _ in _MONITOR_OPTIONS},
         "data": {name for name, _, _ in _DATA_OPTIONS},
     }
     config: dict[str, dict[str, object]] = {}
     for section, values in settings.items():
         if section not in allowed or not isinstance(values, dict):
-            raise ValueError(f"{path}: expected a [train], [monitor], or [data] table, got {section!r}")
+            raise ValueError(f"{path}: expected [train], [online], [monitor], or [data], got {section!r}")
         for key, value in values.items():
             if key not in allowed[section]:
                 raise ValueError(f"{path}: unknown setting {section}.{key}")
@@ -128,7 +147,7 @@ def _parser(config_path: Path, config: dict[str, dict[str, object]]) -> argparse
         parents=[common],
         description="Fetch text corpora, train a byte predictor, and inspect its learning curves.",
         epilog=(
-            "Run 'uv run rrt data', 'uv run rrt train --input corpus.txt', or 'uv run rrt monitor'. "
+            "Run 'uv run rrt online --input corpus.txt' or 'uv run rrt monitor'. "
             "Settings: flags > RRT_* environment > rrt.toml > built-in defaults."
         ),
     )
@@ -148,6 +167,15 @@ def _parser(config_path: Path, config: dict[str, dict[str, object]]) -> argparse
         "--until-eof", action="store_true",
         help="With --input -, train until the stream ends instead of using --steps",
     )
+    online = commands.add_parser(
+        "online",
+        allow_abbrev=False,
+        parents=[common],
+        help="Predict and train continuously on a byte stream",
+        formatter_class=argparse.ArgumentDefaultsHelpFormatter,
+        epilog="Example: uv run rrt online --input corpus.txt --max-updates 0:4,1000:8",
+    )
+    online.add_argument("--non-interactive", action="store_true", help="Never prompt for a corpus")
     monitor = commands.add_parser(
         "monitor",
         allow_abbrev=False,
@@ -174,6 +202,8 @@ def _parser(config_path: Path, config: dict[str, dict[str, object]]) -> argparse
     for command, section, options in (
         (train, "train", _TRAIN_OPTIONS),
         (train, "monitor", (_LOG_DIR,)),
+        (online, "online", _ONLINE_OPTIONS),
+        (online, "monitor", (_LOG_DIR,)),
         (monitor, "monitor", _MONITOR_OPTIONS),
         (data, "data", _DATA_OPTIONS),
     ):
@@ -188,6 +218,8 @@ def _parser(config_path: Path, config: dict[str, dict[str, object]]) -> argparse
                 source = str(config_path)
             else:
                 value = built_in[section].get(name)
+                if value is None and section == "online":
+                    value = built_in["train"].get(name)
                 default = str(value) if value is not None else None
                 source = "built-in" if default is not None else "no default"
             # Argparse help interpolates percent signs.
@@ -259,16 +291,13 @@ def _corpus_bytes(path: Path | None, sequence_length: int) -> torch.Tensor:
     raise ValueError("the byte corpus must contain at least --sequence-length bytes")
 
 
-def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> None:
+def _training_model(
+    args: argparse.Namespace,
+) -> tuple[RRT, torch.optim.Optimizer, torch.Generator, str]:
     import torch
-    from torch.utils.tensorboard import SummaryWriter
 
-    from .training import RRT, train_batch
+    from .training import RRT
 
-    if (
-        (not args.until_eof and args.steps < 1) or args.batch_size < 1 or args.sequence_length < 2
-    ):
-        raise ValueError("steps and batch size must be positive; sequence length must be at least 2")
     if not 0 <= args.seed < 1 << 63:
         raise ValueError("seed must be between 0 and 2^63−1")
     if not math.isfinite(args.learning_rate) or args.learning_rate <= 0:
@@ -277,12 +306,76 @@ def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> Non
         raise ValueError("feedback must be none or hamming")
     if args.backend not in ("auto", "torch", "eager"):
         raise ValueError("backend must be torch (compiled) or eager; use --device cuda for a GPU")
-    if args.max_updates < 0 or not math.isfinite(args.timeout_penalty) or args.timeout_penalty <= 0:
-        raise ValueError("max updates must be nonnegative and timeout penalty finite and positive")
-    destination: Path = args.output.expanduser()
+    if not math.isfinite(args.timeout_penalty) or args.timeout_penalty <= 0:
+        raise ValueError("timeout penalty must be finite and positive")
+    device = _training_device(args.device)
+    model = RRT(args.width, stop=args.stop).to(device)
+    execution = "compiled Torch" if args.backend != "eager" else "eager Torch"
+    if args.backend != "eager":
+        model.compile(fullgraph=True)
+    optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
+    rng = torch.Generator(device=device).manual_seed(args.seed ^ 0x525254)
+    return model, optimizer, rng, f"{execution} ({device})"
+
+
+def _checkpoint_path(path: Path) -> Path:
+    destination = path.expanduser()
     if destination.exists():
         raise ValueError(f"{destination} already exists; choose a new --output path")
+    return destination
 
+
+def _announce_run(
+    args: argparse.Namespace, console: Console, corpus: str, execution: str,
+    destination: Path, *, colorful: bool,
+) -> Path:
+    log_root: Path = args.log_dir.expanduser().resolve()
+    log_root.mkdir(parents=True, exist_ok=True)
+    run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=log_root))
+    if colorful:
+        plan = Table.grid(padding=(0, 2))
+        plan.add_column(style="bold cyan")
+        for label, value in (
+            ("Corpus", corpus),
+            ("Backend", execution),
+            ("Checkpoint", str(destination)),
+            ("TensorBoard run", str(run_dir)),
+        ):
+            plan.add_row(label, Text(value))
+        console.print(Panel(plan, title="RRT training", border_style="cyan"))
+    else:
+        print(f"Training on {corpus} with {execution}", file=sys.stderr)
+        print(f"TensorBoard run: {run_dir}", file=sys.stderr)
+    monitor_args = ["uv", "run", "rrt", "monitor", "--log-dir", str(log_root)]
+    if hasattr(args, "config"):
+        monitor_args.extend(["--config", str(args.config)])
+    console.print(Text(f"Monitor: {shlex.join(monitor_args)}"), soft_wrap=True)
+    return run_dir
+
+
+def _progress(console: Console, *, colorful: bool) -> Progress:
+    return Progress(
+        TextColumn("[bold]{task.description}"),
+        BarColumn(),
+        MofNCompleteColumn(),
+        TextColumn("[cyan]{task.fields[metrics]}"),
+        TimeRemainingColumn(),
+        console=console,
+        disable=not colorful,
+    )
+
+
+def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> None:
+    import torch
+    from torch.utils.tensorboard import SummaryWriter
+
+    from .training import train_batch
+
+    if (not args.until_eof and args.steps < 1) or args.batch_size < 1 or args.sequence_length < 2:
+        raise ValueError("steps and batch size must be positive; sequence length must be at least 2")
+    if args.max_updates < 0:
+        raise ValueError("max updates must be nonnegative")
+    destination = _checkpoint_path(args.output)
     input_path = _corpus_path(args, console)
     streaming = input_path == Path("-")
     if args.until_eof and not streaming:
@@ -292,51 +385,18 @@ def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> Non
     corpus = None if streaming else _corpus_bytes(input_path, args.sequence_length)
     corpus_size = corpus.numel() if corpus is not None else 0
     window = torch.arange(args.sequence_length)
-    device = _training_device(args.device)
-    model = RRT(args.width, stop=args.stop).to(device)
-    execution = "compiled Torch" if args.backend != "eager" else "eager Torch"
-    if args.backend != "eager":
-        model.compile(fullgraph=True)
-    optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
+    model, optimizer, rollout_rng, execution = _training_model(args)
+    device = model.bit_weights.device
     data_rng = torch.Generator(device="cpu").manual_seed(args.seed)
-    rollout_rng = torch.Generator(device=device).manual_seed(args.seed ^ 0x525254)
-    log_root: Path = args.log_dir.expanduser().resolve()
-    log_root.mkdir(parents=True, exist_ok=True)
-    run_dir = Path(tempfile.mkdtemp(prefix="run-", dir=log_root))
     corpus_label = str(input_path) if input_path is not None else "built-in demo"
-    corpus_description = "stdin stream" if streaming else f"{corpus_label} ({corpus_size:,} bytes)"
-    if colorful:
-        plan = Table.grid(padding=(0, 2))
-        plan.add_column(style="bold cyan")
-        for label, value in (
-            ("Corpus", corpus_description),
-            ("Backend", f"{execution} ({device})"),
-            ("Checkpoint", str(destination)),
-            ("TensorBoard run", str(run_dir)),
-        ):
-            plan.add_row(label, Text(value))
-        console.print(Panel(plan, title="RRT training", border_style="cyan"))
-    else:
-        print(
-            f"Training on {corpus_description} with {execution} ({device})",
-            file=sys.stderr,
-        )
-        print(f"TensorBoard run: {run_dir}", file=sys.stderr)
-    monitor_args = ["uv", "run", "rrt", "monitor", "--log-dir", str(log_root)]
-    if hasattr(args, "config"):
-        monitor_args.extend(["--config", str(args.config)])
-    console.print(Text(f"Monitor: {shlex.join(monitor_args)}"), soft_wrap=True)
+    description = "stdin stream" if streaming else f"{corpus_label} ({corpus_size:,} bytes)"
+    run_dir = _announce_run(args, console, description, execution, destination, colorful=colorful)
     bytes_read = 0
     total_steps = None if args.until_eof else args.steps
-    with SummaryWriter(log_dir=str(run_dir), flush_secs=2) as writer, Progress(
-        TextColumn("[bold]{task.description}"),
-        BarColumn(),
-        MofNCompleteColumn(),
-        TextColumn("[cyan]{task.fields[metrics]}"),
-        TimeRemainingColumn(),
-        console=console,
-        disable=not colorful,
-    ) as progress:
+    with (
+        SummaryWriter(log_dir=str(run_dir), flush_secs=2) as writer,
+        _progress(console, colorful=colorful) as progress,
+    ):
         task = progress.add_task("Training", total=total_steps, metrics="starting")
         batch_bytes = args.batch_size * args.sequence_length
         steps = count(1) if total_steps is None else range(1, total_steps + 1)
@@ -402,6 +462,106 @@ def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> Non
     print(destination)
 
 
+def _log_online(writer: SummaryWriter, report: OnlineReport, lanes: int) -> str:
+    step = report.step
+    writer.add_scalar("online/mean_reward", report.mean_reward, step)
+    writer.add_scalar("online/stop_rate", report.stopped / lanes, step)
+    writer.add_scalar("online/timeout_rate", report.timeouts / lanes, step)
+    writer.add_scalar("online/idle_rate", (lanes - report.stopped - report.timeouts) / lanes, step)
+    writer.add_scalar("online/matrix_draws", report.matrix_draws, step)
+    writer.add_scalar("online/reboots", report.reboots, step)
+    writer.add_scalar("online/max_updates", report.max_updates, step)
+    writer.add_scalar("online/restart_probability", report.restart_probability, step)
+    if report.mean_hamming is not None:
+        writer.add_scalar("online/hamming_bits_per_byte", report.mean_hamming, step)
+    if report.ensemble_hamming is not None:
+        writer.add_scalar("online/ensemble_hamming_bits", report.ensemble_hamming, step)
+    return (
+        f"reward {report.mean_reward:.2f}  stopped {report.stopped}/{lanes}  "
+        f"K {report.max_updates}  restart {report.restart_probability:g}"
+    )
+
+
+def _online(args: argparse.Namespace, console: Console, *, colorful: bool) -> None:
+    from torch.utils.tensorboard import SummaryWriter
+
+    from .online import OnlineTrainer, parse_schedule
+
+    if args.max_bytes < 0 or args.max_bytes == 1 or args.log_every < 1:
+        raise ValueError("max bytes must be 0 or at least 2; log every must be positive")
+    try:
+        caps = parse_schedule(args.max_updates, int)
+    except ValueError as exc:
+        raise ValueError(f"--max-updates: {exc}") from exc
+    try:
+        rates = parse_schedule(args.restart_probability, float)
+    except ValueError as exc:
+        raise ValueError(f"--restart-probability: {exc}") from exc
+    destination = _checkpoint_path(args.output)
+    input_path = _corpus_path(args, console)
+    streaming = input_path == Path("-")
+    if streaming and sys.stdin.isatty():
+        raise ValueError("--input - requires corpus bytes on stdin")
+    model, optimizer, rng, execution = _training_model(args)
+    trainer = OnlineTrainer(
+        model, optimizer, generator=rng, lanes=args.lanes, block_size=args.block_size,
+        max_updates=caps, restart_probability=rates, discount=args.discount,
+        baseline_decay=args.baseline_decay, timeout_penalty=args.timeout_penalty,
+        feedback=args.feedback == "hamming",
+    )
+    source: AbstractContextManager[BinaryIO]
+    if streaming:
+        source = nullcontext(sys.stdin.buffer)
+        description = "stdin stream"
+    elif input_path is None:
+        source = BytesIO(bytes((1, 2, 3, 4)) * 256)
+        description = "built-in demo"
+    else:
+        source = input_path.open("rb")
+        description = str(input_path)
+    with source as stream:
+        current = stream.read(1)
+        if not current:
+            raise ValueError("online training requires at least two bytes")
+        run_dir = _announce_run(
+            args, console, description, execution, destination, colorful=colorful
+        )
+        with (
+            SummaryWriter(log_dir=str(run_dir), flush_secs=2) as writer,
+            _progress(console, colorful=colorful) as progress,
+        ):
+            total = args.max_bytes - 1 if args.max_bytes else None
+            task = progress.add_task("Online training", total=total, metrics="starting")
+            report: OnlineReport | None = None
+            last_logged = 0
+            for step in count(1) if total is None else range(1, total + 1):
+                trainer.predict(current[0])
+                target = stream.read(1)
+                if not target:
+                    break
+                report = trainer.score(target[0])
+                current = target
+                if step == 1 or step % args.log_every == 0:
+                    metrics = _log_online(writer, report, args.lanes)
+                    last_logged = step
+                    progress.update(task, completed=step, metrics=metrics)
+                    if not colorful:
+                        print(f"byte {step:,}  {metrics}", file=sys.stderr)
+            if report is None:
+                raise ValueError("online training requires at least two bytes")
+            if report.step != last_logged:
+                metrics = _log_online(writer, report, args.lanes)
+                if not colorful:
+                    print(f"byte {report.step:,}  {metrics}", file=sys.stderr)
+            else:
+                metrics = f"reward {report.mean_reward:.2f}  stopped {report.stopped}/{args.lanes}"
+            trainer.finish()
+            progress.update(task, completed=report.step, total=report.step, metrics=metrics)
+    _save(model, destination)
+    console.print(Text(f"Scored {report.step:,} next bytes. Checkpoint saved."))
+    print(destination)
+
+
 def _monitor(args: argparse.Namespace, console: Console) -> NoReturn:
     if not 1 <= args.port <= 65535:
         raise ValueError("port must be between 1 and 65535")
@@ -432,6 +592,8 @@ def main() -> int:
             parser.print_help()
         elif args.command == "train":
             _train(args, console, colorful=colorful)
+        elif args.command == "online":
+            _online(args, console, colorful=colorful)
         elif args.command == "data":
             destination = load_corpus(
                 args.corpus, args.language, args.data_dir.expanduser(),

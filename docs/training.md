@@ -1,61 +1,53 @@
 # Online next-byte training with REINFORCE
 
-This proposal trains the [RRT byte-state model](architecture.md) directly on
-a stream. Each tick scores the next-byte predictions and updates shared
-logits. The [streaming CLI](#stream-a-corpus-with-the-current-cli) currently
-uses fixed windows and does not implement this online update.
+`rrt online` trains the [RRT byte-state model](architecture.md) directly on
+a stream. It predicts after each input byte and scores that prediction when
+the next real byte arrives. Lanes carry state across bytes, and one optimizer
+step combines the scores from a block of observed targets. Use
+[`rrt train`](#train-with-fixed-windows) for fixed-window training.
 
 ## Parallel rollouts and reward
 
-Maintain $B$ parallel rollouts, called lanes. Use $i$ for the lane, $t$ for
-the training tick, and $j$ for a shared logit. Each live lane reads
-contiguous text and carries its byte state across ticks. After consuming
-$x_{i,t}$, it emits $y_{i,t}$ if it reaches `STOP`. The true next byte
-$x_{i,t+1}$ scores that prediction and then becomes the next input.
+Maintain $B$ parallel rollouts, called lanes. Use $i$ for the lane, $t$
+for the byte index starting at zero, and $j$ for a shared logit. All
+lanes observe the same contiguous stream and carry separate states.
+After consuming $x_t$, a live lane emits $y_{i,t}$ if it reaches `STOP`.
+The ensemble predicts each bit by majority vote among emitted bytes
+(ties give zero) and abstains if no lane emits. The true byte $x_{t+1}$
+scores the predictions before it becomes the next input. Only lane
+rewards enter the training objective.
 
-At the first tick, all lanes start fresh ($M_{i,1}=1$). Before each later
-tick, sample an independent renewal flag
-$M_{i,t}\sim\operatorname{Bernoulli}(\rho)$ for every lane, including idle
-ones. The small probability $0<\rho<1$ is fixed independently of the model.
-A flagged lane draws a fresh $S_0$ and clears its trace and feedback byte.
-The shared logits and moving averages persist.
+At the first tick all lanes start fresh ($M_{i,0}=1$). Before each later
+tick, sample an independent reboot flag
+$M_{i,t}\sim\operatorname{Bernoulli}(\rho_t)$ for every lane, including
+idle ones. The configured probability $0<\rho_t\le1$ depends only on the
+number of targets already scored. A flagged lane draws a fresh $S_0$
+and clears its trace, discount age, and feedback byte. The shared
+logits and baseline persist.
 
-Summing the $B$ independent flags gives a binomial renewal count with
-mean $B\rho$. A cycle lasts more than $k$ ticks if the next $k$ renewal
-flags are zero, so $\Pr(H>k)=(1-\rho)^k$ for $k\ge0$. Summing this
-geometric series gives $\mathbb E[H]=1/\rho$. With $B=100$ and $\rho=0.01$,
-that is one renewal per tick and 100 ticks per cycle, both on average.
+There are $B\rho_t$ reboots in expectation. The chance that a lane
+does not reboot in the next $k$ ticks is
+$\prod_{h=1}^k(1-\rho_{t+h})$. At constant $\rho$, the mean time between
+reboots is $1/\rho$. With constant $\rho$ and reward discount $\gamma$,
+the combined effective weight on a reward $k$ ticks away is
+$[\gamma(1-\rho)]^k$ within a segment. Use $\gamma=1$ to let random
+reboots alone set that discount.
 
 The reward for an emitted byte is the number of matching bits:
 
 $$
-r_{i,t}=8-d_H(y_{i,t},x_{i,t+1})
-       =8-\operatorname{popcount}(y_{i,t}\oplus x_{i,t+1}).
+r_{i,t}=8-d_H(y_{i,t},x_{t+1})
+       =8-\operatorname{popcount}(y_{i,t}\oplus x_{t+1}).
 $$
 
-An exact match earns $8$; eight wrong bits earn $0$. If the lane does not
-reach `STOP` within the allowed number of matrix updates, it incurs a
-separate penalty $r_{i,t}=-\lambda$ and makes no more draws or predictions
-until renewal. These idle ticks earn zero.
-
-For a single lane and cycle, omit the lane index and number its ticks
-$1,\ldots,H$. A draw at tick $s$ is credited with the rewards from that
-tick through the end of the cycle:
-
-$$
-G_s=\sum_{t=s}^{H}r_t.
-$$
-
-For example, immediate rewards of $6$, $4$, and $8$ give a return of
-$18$ for the first draw, $12$ for the second, and $8$ for the third.
-
-For fixed logits $\theta$ and a common distribution of text spans across
-cycles, the long-run reward per tick is the total reward divided by total
-ticks. In expectation per cycle, divide expected total reward by expected
-cycle length.
-Thus maximize
-$J(\theta)=\mathbb E_\theta[G_1]/\mathbb E[H]=\rho\,\mathbb E_\theta[G_1]$,
-where the expectation includes text spans, model draws, and renewal times.
+An exact match earns $8$; eight wrong bits earn $0$. Each live lane gets
+its own budget of up to $K_t$ matrix updates. Test the injected state
+at iteration zero, and freeze at the first hit even if other lanes are
+still running. On timeout, charge $r_{i,t}=-\lambda$, discard the state,
+and leave the lane idle until its next reboot. Idle lanes earn zero.
+The timeout step still credits the model draws that led to it.
+Optional `--feedback hamming` injects the previous successful
+prediction's matching-bit count via the $c$ column.
 
 ## Shared Bernoulli logits
 
@@ -82,93 +74,89 @@ An idle lane has $z_{i,t}=0$.
 
 ## Summed returns and eligibility traces
 
-The probability of a realized cycle, given its text and renewal flags,
-is the product of the probabilities of its actual draws. Thus its
-log-probability gradient is $\sum_{s=1}^{H} z_s$. Differentiating the
-expectation in $J$ uses $\nabla P=P\nabla\log P$: multiply the total
-reward by this score and take its expectation. This is the
-[REINFORCE identity][williams].
+Hold logits fixed within each optimizer block. Condition on the states
+carried into the block and on the reboot flags. Block edges and reboots
+divide each lane into credit segments: a fresh state at a reboot does
+not depend on the previous segment's model draws. For one segment of
+$H$ ticks indexed locally from zero, the weighted reward is
+$\sum_{t=0}^{H-1}\gamma^t r_t$ and its log-probability gradient is the
+sum of the actual draw scores $z_t$. By the [REINFORCE identity][williams],
+multiply weighted reward by that gradient and take the expectation.
 
-For the score at tick $s$, earlier rewards have zero expected product
-with $z_s$ because they were known before its draws. The same holds for
-a baseline $b$ chosen before the cycle. This lets us replace $G_1$ by
-$G_s-b$ for that score. Expanding $G_s$ and grouping terms by the tick
-at which the reward arrives gives
+For $z_s$, earlier rewards and a pre-draw baseline $b_s$ have zero
+expected product with the score. Grouping the remaining terms by the
+tick at which the reward arrives gives
 
 $$
 \begin{aligned}
-\nabla_\theta J
-&=\rho\,\mathbb E_\theta\!\left[\sum_{s=1}^{H}(G_s-b)z_s\right]\\
-&=\rho\,\mathbb E_\theta\!\left[
- \sum_{t=1}^{H}\left(r_t\sum_{s=1}^{t}z_s-bz_t\right)\right].
+G_s &= \sum_{t=s}^{H-1}\gamma^{t-s}r_t,\\
+\sum_{s=0}^{H-1}\gamma^s(G_s-b_s)z_s
+&=\sum_{t=0}^{H-1}\gamma^t\left(r_t\sum_{s=0}^t z_s-b_tz_t\right).
 \end{aligned}
 $$
 
-The inner sum becomes the eligibility trace $e_{i,t}$: keep the previous
-sum when $M_{i,t}=0$, clear it when $M_{i,t}=1$, then add the current
-score. Each lane contributes the corresponding term above, and averaging
-across the $B$ lanes gives the estimate per tick:
+The inner sum is the eligibility trace $e_{i,t}$. Clear it for rebooted
+lanes and add the current score. Let $a_{i,t}$ count scored bytes since
+the last reboot or optimizer block boundary. The per-byte estimate is
 
 $$
 \begin{aligned}
 e_{i,t} &= (1-M_{i,t})e_{i,t-1}+z_{i,t},\\
 \widehat g_t&=\frac{1}{B}\sum_{i=1}^{B}
-\left(r_{i,t}e_{i,t}-b_i z_{i,t}\right).
+\gamma^{a_{i,t}}\left(r_{i,t}e_{i,t}-b_{i,t} z_{i,t}\right).
 \end{aligned}
 $$
-
-The factor $\rho$ is already accounted for when averaging over ticks:
-one cycle's expected contribution is spread over $1/\rho$ ticks. Each
-reward credits the lane's scores since renewal without storing the draws.
 
 ![Three ticks show how to sum the draw scores and use the eligibility trace, reward, and baseline to compute a gradient contribution.](training/figures/score-credit.svg)
 
 ## Moving averages and logit updates
 
-An exponentially weighted moving average (EWMA) keeps a fraction
-$\beta$ of its old value and takes $1-\beta$ of the new observation.
-Repeating this update gives an observation from $k$ updates ago weight
-$(1-\beta)\beta^k$. Use separate coefficients for the return baseline and
-the gradient.
-
-To observe completed returns, maintain a running sum $C_{i,t}$ in each
-lane. Like the score trace, it clears at renewal and then adds the current
-observation, here the reward:
+Each lane's baseline is an exponentially weighted moving average of its
+past immediate rewards. Initialize it to zero and update it only after
+scoring the current prediction:
 
 $$
-C_{i,t}=(1-M_{i,t})C_{i,t-1}+r_{i,t}.
+b_{i,t+1}=\beta b_{i,t}+(1-\beta)r_{i,t},\qquad 0\le\beta<1.
 $$
 
-On tick $t$, before clearing the renewed lanes' accumulators, let $c_t$
-be the mean of their completed sums $C_{i,t-1}$. Update the baseline
-EWMA and give each renewed lane its new value:
+Subtract this baseline against the **current** score: it can depend on
+earlier draws in the trace. The trainer keeps only the current score,
+eligibility trace, and accumulated gradient. It averages $\widehat g_t$
+over the block and passes its negative to Adam to maximize reward.
+After each optimizer step it clears the traces and discount ages and
+refreshes the probabilities. Surviving lanes retain their byte state.
+The update estimates the block's conditional objective, with credit
+truncated across optimizer boundaries. At EOF the final partial block
+is applied, and a last forecast with no target makes no contribution.
 
-$$
-\bar G_t=\beta_r\bar G_{t-1}+(1-\beta_r)c_t,
-\qquad 0\le\beta_r<1.
-$$
+## Run and schedule online training
 
-Initialize $\bar G_0$ and all lane accumulators to zero. If no cycle
-completes, including at the first tick, keep $\bar G_t=\bar G_{t-1}$.
-A renewed lane takes $b_i=\bar G_t$ before drawing its new $S_0$ and
-keeps that baseline for the cycle. The model's optional feedback byte,
-by contrast, receives the previous prediction's immediate reward.
+```sh
+uv run rrt online --input corpus.txt --block-size 128 \
+  --max-updates 0:4,1000:8,5000:16 \
+  --restart-probability 0:0.125,1000:0.0625,5000:0.015625 \
+  --output output/online.pt
+```
 
-The gradient EWMA uses the tick estimate $\widehat g_t$ as its observation.
-Starting with $m_0=0$, take a step of size $\alpha>0$ along the smoothed
-gradient to increase the objective:
+Both schedules accept a constant or comma-separated `byte:value`
+milestones, starting at `0` and increasing strictly by byte offset.
+Each milestone applies to the next forecast after that many targets
+have been scored, across optimizer blocks. In this example the cap
+grows from 4 to 16 and the expected time between reboots grows from 8
+to 64 bytes at the final constant rate. Lowering the reboot rate lets
+state and credit persist longer; `--block-size` still caps the number
+of bytes that can share credit. A lower rate also keeps timed-out lanes
+idle longer, so track idle rate as you change the schedule.
 
-$$
-m_t=\beta_g m_{t-1}+(1-\beta_g)\widehat g_t,\qquad
-\theta_{t+1}=\theta_t+\alpha\,m_t,\qquad 0\le\beta_g<1.
-$$
+Use `--input -` for stdin, `--max-bytes` to limit the stream including the
+first input byte, and `[online]` in [`rrt.toml`](../rrt.toml) for defaults.
+The [`OnlineTrainer.predict` and `score` API](../src/rrt/online.py)
+exposes the ensemble forecast separately from the scored report.
+`uv run rrt monitor` shows `online/mean_reward`, lane and ensemble
+Hamming errors, stop/timeout/idle rates, reboots, and the active
+schedules. `--log-every` sets the sampling interval in scored bytes.
 
-If using Adam, its first moment supplies the gradient EWMA: pass
-$-\widehat g_t$ to the descent optimizer. Updates within a cycle reuse
-scores computed under earlier logits, so the online update approximates
-the fixed-logit gradient derived above.
-
-## Stream a corpus with the current CLI
+## Train with fixed windows
 
 ```sh
 set -o pipefail

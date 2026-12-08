@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 import torch
 
+from rrt.online import OnlineTrainer, parse_schedule
 from rrt.training import RRT, train_batch
 
 
@@ -17,6 +18,51 @@ def _pin(model: RRT, name: str, values: Sequence[int] | Sequence[Sequence[int]])
 
 
 class TestTraining(unittest.TestCase):
+    def test_s7_timeout_idles_until_scheduled_reboot(self) -> None:
+        model = RRT(1)
+        for name, value in (("S0", 1), ("A", 0), ("b", 0), ("c", 0), ("u", 1), ("v", 1)):
+            _pin(model, name, [[value]] if name == "A" else [value])
+        trainer = OnlineTrainer(
+            model, torch.optim.SGD(model.parameters(), lr=0.01),
+            generator=torch.Generator().manual_seed(1), lanes=2, block_size=8,
+            max_updates=parse_schedule("0:0,2:1", int),
+            restart_probability=parse_schedule("0:0.00001,2:1", float),
+        )
+        self.assertIsNone(trainer.predict(0))
+        timeout = trainer.score(0)
+        self.assertEqual((timeout.mean_reward, timeout.timeouts, timeout.matrix_draws), (-1, 2, 0))
+        self.assertIsNone(trainer.predict(0))
+        idle = trainer.score(0)
+        self.assertEqual((idle.mean_reward, idle.timeouts, idle.reboots), (0, 0, 0))
+        self.assertEqual(trainer.predict(0), 0)
+        restarted = trainer.score(0)
+        self.assertEqual((restarted.mean_reward, restarted.stopped, restarted.matrix_draws), (8, 2, 2))
+        self.assertEqual((restarted.max_updates, restarted.restart_probability), (1, 1.0))
+        trainer.finish()
+
+    def test_s7_discounted_trace_credits_initial_state_across_bytes(self) -> None:
+        model = RRT(1)
+        for name, value in (("S0", 0), ("b", 0), ("c", 0), ("u", 0), ("v", 1)):
+            _pin(model, name, [value])
+        with torch.no_grad():
+            model.logits["S0"][0, 0] = 0.0
+        trainer = OnlineTrainer(
+            model, torch.optim.SGD(model.parameters(), lr=0.1),
+            generator=torch.Generator().manual_seed(4), lanes=1, block_size=2,
+            max_updates=parse_schedule("0", int),
+            restart_probability=parse_schedule("0.00001", float),
+            discount=0.5, baseline_decay=0.0,
+        )
+        bit = trainer.predict(0)
+        assert bit is not None
+        first = trainer.score(1)
+        self.assertEqual(first.ensemble_hamming, 1 - bit)
+        self.assertEqual(model.logits["S0"][0, 0].item(), 0)
+        self.assertEqual(trainer.predict(1), bit)
+        second = trainer.score(0)
+        gradient = (first.mean_reward + 0.5 * second.mean_reward) * (bit - 0.5) / 2
+        self.assertAlmostEqual(model.logits["S0"][0, 0].item(), 0.1 * gradient, places=6)
+
     def test_s1_s2_modular_updates_and_delayed_feedback(self) -> None:
         model = RRT(2)
         _pin(model, "S0", [250, 0])

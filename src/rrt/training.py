@@ -22,6 +22,14 @@ class BatchEstimate:
     matrix_draws: int
 
 
+@dataclass(frozen=True)
+class _Rollout:
+    state: Tensor
+    output: Tensor
+    timed_out: Tensor
+    matrix_draws: Tensor
+
+
 class RRT(nn.Module):
     """Trainable logit tensors, tied across time and inner iterations."""
 
@@ -108,27 +116,17 @@ class RRT(nn.Module):
         for step in range(length - 1):
             if not bool(alive.any()):
                 break
-            input_byte = sequences[:, step].to(torch.int32)
-            b, c, u, v = (
-                self._draw(probabilities[name], scores[name], alive, generator) for name in "bcuv"
+            rollout = self._rollout_byte(
+                state, sequences[:, step].to(torch.int32), reward, alive, probabilities, scores,
+                max_updates=max_updates, generator=generator, backend=backend,
+                matrix_seed=matrix_seed + step * max_updates,
             )
-            injected = (state + b * input_byte[:, None] + c * reward[:, None]) & 255
-            state = torch.where(alive[:, None], injected, state)
-            active = alive & (_row_times_state(u, state) != self.stop)
-            for iteration in range(max_updates):
-                if not bool(active.any()):
-                    break
-                matrix_draws += active.sum()
-                seed = (matrix_seed + step * max_updates + iteration) % (1 << 63)
-                state, active = self._update(
-                    probabilities["A"], state, active, scores["A"], u, generator, backend, seed
-                )
-
-            completed = alive & ~active
-            output = _row_times_state(v, state)
-            distance = self.bit_counts[(output ^ sequences[:, step + 1]).to(torch.int64)]
+            state = rollout.state
+            matrix_draws += rollout.matrix_draws
+            completed = alive & ~rollout.timed_out
+            distance = self.bit_counts[(rollout.output ^ sequences[:, step + 1]).to(torch.int64)]
             missing_byte_cost = 8 * (length - 1 - step) + timeout_penalty
-            cost = distance * completed + missing_byte_cost * active
+            cost = distance * completed + missing_byte_cost * rollout.timed_out
             total_cost += cost
             hamming_sum += (distance * completed).sum()
             predictions += completed.sum()
@@ -146,6 +144,39 @@ class RRT(nn.Module):
             predictions=prediction_count,
             matrix_draws=int(matrix_draws.item()),
         )
+
+    def _rollout_byte(
+        self,
+        state: Tensor,
+        input_byte: int | Tensor,
+        reward: Tensor,
+        alive: Tensor,
+        probabilities: dict[str, Tensor],
+        scores: dict[str, Tensor],
+        *,
+        max_updates: int,
+        generator: torch.Generator,
+        backend: Backend = "torch",
+        matrix_seed: int = 0,
+    ) -> _Rollout:
+        b, c, u, v = (
+            self._draw(probabilities[name], scores[name], alive, generator) for name in "bcuv"
+        )
+        if isinstance(input_byte, Tensor):
+            input_byte = input_byte[:, None]
+        injected = (state + b * input_byte + c * reward[:, None]) & 255
+        state = torch.where(alive[:, None], injected, state)
+        active = alive & (_row_times_state(u, state) != self.stop)
+        draws = torch.zeros((), dtype=torch.int64, device=state.device)
+        for iteration in range(max_updates):
+            if not bool(active.any()):
+                break
+            draws += active.sum()
+            seed = (matrix_seed + iteration) % (1 << 63)
+            state, active = self._update(
+                probabilities["A"], state, active, scores["A"], u, generator, backend, seed
+            )
+        return _Rollout(state, _row_times_state(v, state), active, draws)
 
     def _draw(
         self, p: Tensor, score: Tensor, active: Tensor, generator: torch.Generator

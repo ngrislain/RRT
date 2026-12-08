@@ -10,6 +10,8 @@
   inputs are memory-mapped. `--until-eof` trains on the entire stdin stream.
 - Training progress and TensorBoard report the reward per emitted byte and
   the mean sequence return.
+- `rrt online` maintains independent lanes on one byte stream, with
+  REINFORCE eligibility traces and scheduled matrix caps and reboot rates.
 
 ## [0.2.0] — 2026-12-07
 

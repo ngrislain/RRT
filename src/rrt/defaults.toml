@@ -13,6 +13,17 @@ backend = "torch"
 device = "auto"
 output = "output/rrt.pt"
 
+[online]
+lanes = 16
+block_size = 64
+max_updates = 4
+restart_probability = 0.015625
+discount = 1.0
+baseline_decay = 0.95
+max_bytes = 0
+log_every = 64
+output = "output/rrt-online.pt"
+
 [monitor]
 log_dir = "output/tensorboard"
 port = 6006

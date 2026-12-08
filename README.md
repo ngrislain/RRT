@@ -4,7 +4,28 @@ Reinforced Random Transition
 
 ## Train and monitor a next-byte predictor
 
-Stream the full English Wikipedia article dump into training:
+### Online training on English Wikipedia
+
+From the repository root, train on the first 10,000 bytes streamed from
+the English Wikipedia article dump:
+
+```sh
+set -o pipefail
+uv run rrt data --corpus wikipedia --language en --no-cache |
+  uv run rrt online --input - --max-bytes 10000 --block-size 128 \
+    --output output/wikipedia-en-online.pt
+```
+
+The schedules in [`rrt.toml`](rrt.toml) raise the per-lane matrix cap from
+4 to 8 to 16 and lower the reboot probability from `0.125` to `0.0625`
+to `0.015625` after 1,000 and 5,000 scored bytes. Omit `--max-bytes` to
+train through EOF; archive checksum verification requires consuming the
+full stream. See [Online training](docs/training.md) for the estimator
+and schedule tuning.
+
+### Fixed-window training
+
+To train on fixed windows, stream the full English Wikipedia article dump:
 
 ```sh
 set -o pipefail

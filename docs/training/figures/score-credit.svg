@@ -1,15 +1,16 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 356" width="100%"
      role="img" aria-labelledby="title desc"
      font-family="ui-sans-serif, system-ui, -apple-system, Helvetica, Arial, sans-serif">
-  <title id="title">An eligibility trace sums scores until renewal</title>
+  <title id="title">An eligibility trace credits earlier draws</title>
   <desc id="desc">One lane and one logit, with Bernoulli probability one half.
     A fresh trace starts at zero. Three sampled bits, one, one, and zero, give scores
     of plus one half, plus one half, and minus one half. Add each score to the previous trace.
     The trace becomes 0.5, then 1, then 0.5. A reward of four and a baseline of two give a
-    gradient contribution of three on the third tick.</desc>
+    gradient contribution of three on the third tick with no reward discount.
+    A reboot or optimizer update clears the trace.</desc>
   <rect x="1" y="1" width="878" height="354" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
   <g fill="#0f172a">
-    <text x="32" y="44" font-size="26" font-weight="700">An eligibility trace sums scores until renewal</text>
+    <text x="32" y="44" font-size="26" font-weight="700">An eligibility trace credits earlier draws</text>
     <text x="32" y="73" font-size="17">One lane, one shared logit with probability p = ½.</text>
     <text x="32" y="108" font-size="17" font-weight="600">Trace e = previous trace + current score z (sampled bit − p)</text>
   </g>
@@ -34,7 +35,7 @@
     <text x="612" y="216">1 − 0.5 = 0.5</text>
   </g>
   <rect x="32" y="258" width="816" height="54" rx="8" fill="#eff6ff"/>
-  <text x="48" y="282" fill="#1e3a8a" font-size="16">Tick 3 gradient contribution: r × e − b × z</text>
+  <text x="48" y="282" fill="#1e3a8a" font-size="16">Tick 3 gradient contribution (γ = 1): r × e − b × z</text>
   <text x="48" y="302" fill="#1e3a8a" font-size="16">4 × 0.5 − 2 × (−0.5) = 3</text>
-  <text x="32" y="336" fill="#334155" font-size="16">When the lane is renewed, reset the trace to zero before the next draw.</text>
+  <text x="32" y="336" fill="#334155" font-size="16">A reboot or optimizer update clears the trace before the next draw.</text>
 </svg>
