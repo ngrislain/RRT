@@ -251,8 +251,8 @@ rules for a task remains a separate design problem.
 
 The reward byte changes the state through $c_t r_t$. A learning mechanism
 would also need to specify how feedback changes the Bernoulli probabilities.
-The [training guide](training.md) derives the REINFORCE update and describes
-how to feed back prediction quality once the next byte has arrived.
+The [training guide](training.md) derives a proposed online REINFORCE
+update for shared Bernoulli logits.
 
 ## Implementation option: sample inside a Triton kernel
 
@@ -300,7 +300,8 @@ probabilities per entry: storing them as `float32` takes 32 bytes per
 coefficient. Probability sharing or quantization can reduce that traffic.
 The experimental Triton backend implements the general-probability matrix
 draw with each matvec and accumulates its scores in the same kernel. The
-[CLI trainer](training.md) uses the compiled PyTorch update. The fair-bit,
+[CLI trainer](training.md#stream-a-corpus-with-the-current-cli) uses the
+compiled PyTorch update. The fair-bit,
 quantized, and single-program loop variants remain implementation options.
 
 ## References
