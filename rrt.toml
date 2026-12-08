@@ -9,7 +9,8 @@
 
 [online]
 # input = "corpus.txt"  # Use "-" to consume stdin.
-# lanes = 16
+# width = 256
+# lanes = 32
 # block_size = 64
 # Schedule milestones count scored next-byte targets.
 max_updates = "0:4,1000:8,5000:16"

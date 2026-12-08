@@ -12,6 +12,7 @@
   the mean sequence return.
 - `rrt online` maintains independent lanes on one byte stream, with
   REINFORCE eligibility traces and scheduled matrix caps and reboot rates.
+  The default is 32 lanes with a 256-byte state per lane.
 
 ## [0.2.0] — 2026-12-07
 

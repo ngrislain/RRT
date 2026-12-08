@@ -14,7 +14,8 @@ device = "auto"
 output = "output/rrt.pt"
 
 [online]
-lanes = 16
+width = 256
+lanes = 32
 block_size = 64
 max_updates = 4
 restart_probability = 0.015625
