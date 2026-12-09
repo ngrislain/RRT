@@ -10,13 +10,15 @@
 [online]
 # input = "corpus.txt"  # Use "-" to consume stdin.
 # width = 256
-# lanes = 32
+# lanes = 8
 # block_size = 64
 # Schedule milestones count scored next-byte targets.
 max_updates = "0:4,1000:8,5000:16"
 restart_probability = "0:0.125,1000:0.0625,5000:0.015625"
 # discount = 1.0
 # max_bytes = 0  # Read to EOF.
+checkpoint_every = 1000  # Scored bytes between resumable snapshots.
+log_every = 10
 
 [monitor]
 # log_dir = "output/tensorboard"  # Shared by training and monitoring.

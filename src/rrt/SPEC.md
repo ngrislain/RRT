@@ -2,7 +2,7 @@
 
 **S1 — Byte rollouts.** `RRT.estimate` accepts a nonempty `uint8` tensor
 of shape `(batch, sequence_length)` on the model's device, with at least
-two bytes per sequence. Width is between 1 and 1024, and the stop value
+two bytes per sequence. Width is between 1 and 32,768, and the stop value
 is a byte. Each sequence samples its own initial state and coefficient
 bits. Parameters are shared across draws within each object family.
 
@@ -16,12 +16,13 @@ Hamming distance to the next byte. Delayed Hamming feedback is optional.
 estimate with one score per sampled bit. Accumulate prefix scores in
 place and subtract a leave-one-out cost baseline for batches with more
 than one independent rollout. `train_batch` takes an optimizer descent
-step using those gradients.
+step using those gradients. RRT logits have autograd tracking disabled.
 
 **S4 — Backends.** The CLI compiles the PyTorch matrix draw, update,
 score accumulation, and stop check; eager mode uses the same update and
 seeded draws. The experimental Triton backend in the Python API requires
-CUDA and fuses matrix sampling, application, and score accumulation.
+CUDA and fuses matrix sampling, application, and score accumulation at
+widths up to 1,024.
 The two implementations need not give identical random draws for the
 same seed.
 
@@ -67,4 +68,19 @@ milestones starting at zero for `--max-updates` and
 `--restart-probability`. Rates must lie in `(0, 1]`; caps can be zero.
 Milestones take effect after the specified number of targets are scored.
 The command uses S5 configuration precedence and checkpoint safety, and
-logs online metrics and active schedules to TensorBoard.
+logs online metrics and active schedules to TensorBoard every ten scored
+bytes by default.
+
+**S9 — Online checkpoints.** `rrt online` writes a `*.resume.pt` snapshot
+every `--checkpoint-every` scored bytes (default 1,000) and on exit or
+Ctrl-C at a scored boundary. Writes atomically preserve the previous
+snapshot until complete. `--resume` restores logits, Adam, generator,
+lanes, partial-block credit, schedules, and the input cursor on the
+original device type. Stdin resumes by replaying from the beginning and
+skipping the already processed bytes.
+
+**S10 — Compiled online score accumulation.** A matrix update samples
+row tiles using the pre-update vector, then checks `STOP` on the assembled
+state. The trainer retains one eligibility trace per lane and reduces
+the pre-draw baseline correction across lanes as it samples. Scoring
+uses that correction only after observing the target.

@@ -7,6 +7,7 @@ import math
 import mmap
 import os
 import shlex
+import signal
 import sys
 import tempfile
 import tomllib
@@ -15,6 +16,7 @@ from importlib.resources import files
 from io import BytesIO
 from itertools import count
 from pathlib import Path
+from types import FrameType
 from typing import TYPE_CHECKING, BinaryIO, NoReturn, TextIO
 
 from rich.console import Console
@@ -47,12 +49,12 @@ _MODEL_OPTIONS = (
     ("timeout_penalty", float, "Extra cost of timing out beyond the missed-byte cost"),
     ("feedback", str, "Reward source: none or hamming"),
     ("seed", int, "Random seed"),
-    ("backend", str, "PyTorch execution mode: torch (compiled) or eager"),
     ("device", str, "Training device: auto (CUDA or CPU), cpu, cuda, or mps (Apple GPU)"),
     ("output", Path, "Destination for the new checkpoint"),
 )
 _TRAIN_OPTIONS = (
     *_MODEL_OPTIONS,
+    ("backend", str, "PyTorch execution mode: torch (compiled) or eager"),
     ("steps", int, "Number of optimizer updates"),
     ("batch_size", int, "Number of independently sampled windows per update"),
     ("sequence_length", int, "Bytes per window, including the last target byte"),
@@ -60,6 +62,7 @@ _TRAIN_OPTIONS = (
 )
 _ONLINE_OPTIONS = (
     *_MODEL_OPTIONS,
+    ("backend", str, "Execution mode: torch (compiled) or eager"),
     ("lanes", int, "Number of independent lanes observing the same byte stream"),
     ("block_size", int, "Scored bytes per optimizer update"),
     ("max_updates", str, "Per-lane matrix cap: scalar or milestones like 0:4,1000:8"),
@@ -68,6 +71,12 @@ _ONLINE_OPTIONS = (
     ("baseline_decay", float, "Decay of each lane's past-reward baseline"),
     ("max_bytes", int, "Stop after this many input bytes, or 0 for EOF"),
     ("log_every", int, "Scored bytes between monitoring samples"),
+    ("checkpoint_every", int, "Scored bytes between resume snapshots; 0 saves only at exit"),
+    ("resume", Path, "Continue from a .resume.pt checkpoint"),
+)
+_RESUME_SETTINGS = (
+    "width", "stop", "learning_rate", "timeout_penalty", "feedback", "seed", "lanes",
+    "block_size", "max_updates", "restart_probability", "discount", "baseline_decay",
 )
 _LOG_DIR = ("log_dir", Path, "TensorBoard directory containing all runs")
 _MONITOR_OPTIONS = (_LOG_DIR, ("port", int, "Local TensorBoard port"))
@@ -291,6 +300,17 @@ def _corpus_bytes(path: Path | None, sequence_length: int) -> torch.Tensor:
     raise ValueError("the byte corpus must contain at least --sequence-length bytes")
 
 
+def _validate_training_options(args: argparse.Namespace) -> None:
+    if not 0 <= args.seed < 1 << 63:
+        raise ValueError("seed must be between 0 and 2^63−1")
+    if not math.isfinite(args.learning_rate) or args.learning_rate <= 0:
+        raise ValueError("learning rate must be finite and positive")
+    if args.feedback not in ("none", "hamming"):
+        raise ValueError("feedback must be none or hamming")
+    if not math.isfinite(args.timeout_penalty) or args.timeout_penalty <= 0:
+        raise ValueError("timeout penalty must be finite and positive")
+
+
 def _training_model(
     args: argparse.Namespace,
 ) -> tuple[RRT, torch.optim.Optimizer, torch.Generator, str]:
@@ -298,21 +318,12 @@ def _training_model(
 
     from .training import RRT
 
-    if not 0 <= args.seed < 1 << 63:
-        raise ValueError("seed must be between 0 and 2^63−1")
-    if not math.isfinite(args.learning_rate) or args.learning_rate <= 0:
-        raise ValueError("learning rate must be finite and positive")
-    if args.feedback not in ("none", "hamming"):
-        raise ValueError("feedback must be none or hamming")
+    _validate_training_options(args)
     if args.backend not in ("auto", "torch", "eager"):
-        raise ValueError("backend must be torch (compiled) or eager; use --device cuda for a GPU")
-    if not math.isfinite(args.timeout_penalty) or args.timeout_penalty <= 0:
-        raise ValueError("timeout penalty must be finite and positive")
+        raise ValueError("backend must be torch (compiled) or eager")
     device = _training_device(args.device)
     model = RRT(args.width, stop=args.stop).to(device)
     execution = "compiled Torch" if args.backend != "eager" else "eager Torch"
-    if args.backend != "eager":
-        model.compile(fullgraph=True)
     optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
     rng = torch.Generator(device=device).manual_seed(args.seed ^ 0x525254)
     return model, optimizer, rng, f"{execution} ({device})"
@@ -386,6 +397,8 @@ def _train(args: argparse.Namespace, console: Console, *, colorful: bool) -> Non
     corpus_size = corpus.numel() if corpus is not None else 0
     window = torch.arange(args.sequence_length)
     model, optimizer, rollout_rng, execution = _training_model(args)
+    if args.backend != "eager":
+        model.compile(fullgraph=True)
     device = model.bit_weights.device
     data_rng = torch.Generator(device="cpu").manual_seed(args.seed)
     corpus_label = str(input_path) if input_path is not None else "built-in demo"
@@ -482,13 +495,62 @@ def _log_online(writer: SummaryWriter, report: OnlineReport, lanes: int) -> str:
     )
 
 
+class _OnlineInterrupt:
+    requested = False
+    reading = False
+
+    def handle(self, _signum: int, _frame: FrameType | None) -> None:
+        self.requested = True
+        if self.reading:
+            raise KeyboardInterrupt
+
+
+def _resume_cursor(stream: BinaryIO, consumed: int, last_byte: int) -> None:
+    if stream.seekable():
+        stream.seek(consumed - 1)
+        tail = stream.read(1)
+    else:
+        remaining = consumed
+        tail = b""
+        while remaining:
+            chunk = stream.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                raise ValueError("stdin ended before the saved input position; replay from byte zero")
+            remaining -= len(chunk)
+            tail = chunk[-1:]
+    if tail != bytes((last_byte,)):
+        raise ValueError("the input does not match the checkpoint at its saved byte position")
+
+
 def _online(args: argparse.Namespace, console: Console, *, colorful: bool) -> None:
     from torch.utils.tensorboard import SummaryWriter
 
+    from .checkpoint import (
+        OnlineCheckpoint,
+        load_online_checkpoint,
+        save_online_checkpoint,
+    )
     from .online import OnlineTrainer, parse_schedule
 
-    if args.max_bytes < 0 or args.max_bytes == 1 or args.log_every < 1:
-        raise ValueError("max bytes must be 0 or at least 2; log every must be positive")
+    if args.max_bytes < 0 or args.max_bytes == 1 or args.log_every < 1 or args.checkpoint_every < 0:
+        raise ValueError(
+            "max bytes must be 0 or at least 2; log every positive; checkpoint every nonnegative"
+        )
+    destination = _checkpoint_path(args.output)
+    checkpoint_path = destination.with_suffix(".resume.pt")
+    resume_path = args.resume.expanduser().resolve() if args.resume is not None else None
+    replace_checkpoint = resume_path == checkpoint_path.resolve()
+    if checkpoint_path.exists() and not replace_checkpoint:
+        raise ValueError(f"{checkpoint_path} already exists; use --resume or choose a new --output path")
+    saved = load_online_checkpoint(resume_path) if resume_path is not None else None
+    if saved is not None:
+        for name, value in saved["settings"].items():
+            setattr(args, name, value)
+        if args.device not in ("auto", saved["device"]):
+            raise ValueError(f"resume requires the original training device: {saved['device']}")
+        args.device = saved["device"]
+        if args.input is None and saved["source"] is not None:
+            args.input = Path(saved["source"])
     try:
         caps = parse_schedule(args.max_updates, int)
     except ValueError as exc:
@@ -497,8 +559,7 @@ def _online(args: argparse.Namespace, console: Console, *, colorful: bool) -> No
         rates = parse_schedule(args.restart_probability, float)
     except ValueError as exc:
         raise ValueError(f"--restart-probability: {exc}") from exc
-    destination = _checkpoint_path(args.output)
-    input_path = _corpus_path(args, console)
+    input_path = None if saved is not None and args.input is None else _corpus_path(args, console)
     streaming = input_path == Path("-")
     if streaming and sys.stdin.isatty():
         raise ValueError("--input - requires corpus bytes on stdin")
@@ -507,8 +568,16 @@ def _online(args: argparse.Namespace, console: Console, *, colorful: bool) -> No
         model, optimizer, generator=rng, lanes=args.lanes, block_size=args.block_size,
         max_updates=caps, restart_probability=rates, discount=args.discount,
         baseline_decay=args.baseline_decay, timeout_penalty=args.timeout_penalty,
-        feedback=args.feedback == "hamming",
+        feedback=args.feedback == "hamming", compiled=args.backend != "eager",
     )
+    scored = 0
+    if saved is not None:
+        model.load_state_dict(saved["model"])
+        optimizer.load_state_dict(saved["optimizer"])
+        trainer.load_state_dict(saved["trainer"])
+        scored, current = saved["trainer"]["scored"], saved["last_byte"]
+        if args.max_bytes and args.max_bytes < scored + 1:
+            raise ValueError("max bytes is smaller than the saved input position")
     source: AbstractContextManager[BinaryIO]
     if streaming:
         source = nullcontext(sys.stdin.buffer)
@@ -519,10 +588,32 @@ def _online(args: argparse.Namespace, console: Console, *, colorful: bool) -> No
     else:
         source = input_path.open("rb")
         description = str(input_path)
+    source_hint: str | None = None
+    if input_path is not None:
+        source_hint = "-" if streaming else str(input_path.resolve())
+    last_checkpoint = scored if replace_checkpoint else -1
+
+    def checkpoint() -> None:
+        nonlocal replace_checkpoint, last_checkpoint
+        snapshot = OnlineCheckpoint(
+            model=model.state_dict(), optimizer=optimizer.state_dict(),
+            trainer=trainer.state_dict(), device=model.bit_weights.device.type,
+            settings={name: getattr(args, name) for name in _RESUME_SETTINGS},
+            source=source_hint, last_byte=current,
+        )
+        save_online_checkpoint(checkpoint_path, snapshot, replace=replace_checkpoint)
+        replace_checkpoint, last_checkpoint = True, scored
+        console.print(Text(f"Resume checkpoint at byte {scored:,}: {checkpoint_path}"), soft_wrap=True)
+
     with source as stream:
-        current = stream.read(1)
-        if not current:
-            raise ValueError("online training requires at least two bytes")
+        if saved is None:
+            first = stream.read(1)
+            if not first:
+                raise ValueError("online training requires at least two bytes")
+            current = first[0]
+        else:
+            _resume_cursor(stream, scored + 1, current)
+            saved = None  # Release the CPU snapshot once the device buffers are restored.
         run_dir = _announce_run(
             args, console, description, execution, destination, colorful=colorful
         )
@@ -531,34 +622,52 @@ def _online(args: argparse.Namespace, console: Console, *, colorful: bool) -> No
             _progress(console, colorful=colorful) as progress,
         ):
             total = args.max_bytes - 1 if args.max_bytes else None
-            task = progress.add_task("Online training", total=total, metrics="starting")
+            task = progress.add_task("Online training", total=total, completed=scored, metrics="starting")
             report: OnlineReport | None = None
-            last_logged = 0
-            for step in count(1) if total is None else range(1, total + 1):
-                trainer.predict(current[0])
-                target = stream.read(1)
-                if not target:
-                    break
-                report = trainer.score(target[0])
-                current = target
-                if step == 1 or step % args.log_every == 0:
+            last_logged = scored
+            metrics = "starting"
+            interrupt = _OnlineInterrupt()
+            original_sigint = signal.signal(signal.SIGINT, interrupt.handle)
+            try:
+                while not interrupt.requested and (total is None or scored < total):
+                    try:
+                        interrupt.reading = True
+                        target = stream.read(1)
+                    except KeyboardInterrupt:
+                        break
+                    finally:
+                        interrupt.reading = False
+                    if not target or interrupt.requested:
+                        break
+                    # Only the current byte is passed to prediction; the new byte is its target.
+                    trainer.predict(current)
+                    current = target[0]
+                    report = trainer.score(current)
+                    scored = report.step
+                    if args.checkpoint_every and scored % args.checkpoint_every == 0:
+                        checkpoint()
+                    if scored == 1 or scored % args.log_every == 0:
+                        metrics = _log_online(writer, report, args.lanes)
+                        last_logged = scored
+                        progress.update(task, completed=scored, metrics=metrics)
+                        if not colorful:
+                            print(f"byte {scored:,}  {metrics}", file=sys.stderr)
+                if report is not None and scored != last_logged:
                     metrics = _log_online(writer, report, args.lanes)
-                    last_logged = step
-                    progress.update(task, completed=step, metrics=metrics)
                     if not colorful:
-                        print(f"byte {step:,}  {metrics}", file=sys.stderr)
-            if report is None:
-                raise ValueError("online training requires at least two bytes")
-            if report.step != last_logged:
-                metrics = _log_online(writer, report, args.lanes)
-                if not colorful:
-                    print(f"byte {report.step:,}  {metrics}", file=sys.stderr)
-            else:
-                metrics = f"reward {report.mean_reward:.2f}  stopped {report.stopped}/{args.lanes}"
-            trainer.finish()
-            progress.update(task, completed=report.step, total=report.step, metrics=metrics)
+                        print(f"byte {scored:,}  {metrics}", file=sys.stderr)
+                if scored and scored != last_checkpoint:
+                    checkpoint()
+                if interrupt.requested:
+                    raise KeyboardInterrupt
+                if not scored:
+                    raise ValueError("online training requires at least two bytes")
+                trainer.finish()
+                progress.update(task, completed=scored, total=scored, metrics=metrics)
+            finally:
+                signal.signal(signal.SIGINT, original_sigint)
     _save(model, destination)
-    console.print(Text(f"Scored {report.step:,} next bytes. Checkpoint saved."))
+    console.print(Text(f"Scored {scored:,} next bytes. Checkpoint saved."))
     print(destination)
 
 

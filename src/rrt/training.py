@@ -1,6 +1,7 @@
 """Teacher-forced next-byte training with exact Bernoulli scores."""
 
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Literal
 
@@ -38,14 +39,15 @@ class RRT(nn.Module):
 
     def __init__(self, width: int, *, stop: int = 0) -> None:
         super().__init__()
-        if not 1 <= width <= 1024:
-            raise ValueError("width must be between 1 and 1024")
+        # For unsigned-byte products, this keeps a full dot product in int32.
+        if not 1 <= width <= 32768:
+            raise ValueError("width must be between 1 and 32768")
         if not 0 <= stop <= 255:
             raise ValueError("stop must be a byte (0–255)")
         self.width = width
         self.stop = stop
         self.logits = nn.ParameterDict({
-            name: nn.Parameter(torch.zeros(shape))
+            name: nn.Parameter(torch.zeros(shape), requires_grad=False)
             for name, shape in {
                 "S0": (width, 8),
                 "A": (width, width, 8),
@@ -98,6 +100,8 @@ class RRT(nn.Module):
             raise ValueError(f"unknown backend: {backend}")
         if backend == "triton" and sequences.device.type != "cuda":
             raise ValueError("the Triton backend requires a CUDA device")
+        if backend == "triton" and self.width > 1024:
+            raise ValueError("the experimental Triton backend supports widths up to 1024")
         batch_size, length = sequences.shape
         probabilities = {name: logit.sigmoid() for name, logit in self.logits.items()}
         scores = {
@@ -113,13 +117,22 @@ class RRT(nn.Module):
         matrix_draws = torch.zeros_like(hamming_sum)
         state = self._draw(probabilities["S0"], scores["S0"], alive, generator)
 
+        def draw(name: str, mask: Tensor) -> Tensor:
+            return self._draw(probabilities[name], scores[name], mask, generator)
+
+        def update(
+            state: Tensor, active: Tensor, stop_row: Tensor, seed: int
+        ) -> tuple[Tensor, Tensor]:
+            return self._update(
+                probabilities["A"], state, active, scores["A"], stop_row, generator, backend, seed
+            )
+
         for step in range(length - 1):
             if not bool(alive.any()):
                 break
             rollout = self._rollout_byte(
-                state, sequences[:, step].to(torch.int32), reward, alive, probabilities, scores,
-                max_updates=max_updates, generator=generator, backend=backend,
-                matrix_seed=matrix_seed + step * max_updates,
+                state, sequences[:, step].to(torch.int32), reward, alive, draw, update,
+                max_updates=max_updates, matrix_seed=matrix_seed + step * max_updates,
             )
             state = rollout.state
             matrix_draws += rollout.matrix_draws
@@ -151,17 +164,13 @@ class RRT(nn.Module):
         input_byte: int | Tensor,
         reward: Tensor,
         alive: Tensor,
-        probabilities: dict[str, Tensor],
-        scores: dict[str, Tensor],
+        draw: Callable[[str, Tensor], Tensor],
+        update: Callable[[Tensor, Tensor, Tensor, int], tuple[Tensor, Tensor]],
         *,
         max_updates: int,
-        generator: torch.Generator,
-        backend: Backend = "torch",
         matrix_seed: int = 0,
     ) -> _Rollout:
-        b, c, u, v = (
-            self._draw(probabilities[name], scores[name], alive, generator) for name in "bcuv"
-        )
+        b, c, u, v = (draw(name, alive) for name in "bcuv")
         if isinstance(input_byte, Tensor):
             input_byte = input_byte[:, None]
         injected = (state + b * input_byte + c * reward[:, None]) & 255
@@ -173,9 +182,7 @@ class RRT(nn.Module):
                 break
             draws += active.sum()
             seed = (matrix_seed + iteration) % (1 << 63)
-            state, active = self._update(
-                probabilities["A"], state, active, scores["A"], u, generator, backend, seed
-            )
+            state, active = update(state, active, u, seed)
         return _Rollout(state, _row_times_state(v, state), active, draws)
 
     def _draw(
@@ -185,10 +192,14 @@ class RRT(nn.Module):
         return self._pack_draw(p, uniforms, score, active)
 
     def _pack_draw(self, p: Tensor, uniforms: Tensor, score: Tensor, active: Tensor) -> Tensor:
+        sampled, increment = self._sample(p, uniforms, active)
+        score.add_(increment)
+        return sampled
+
+    def _sample(self, p: Tensor, uniforms: Tensor, active: Tensor) -> tuple[Tensor, Tensor]:
         bits = uniforms < p
         mask = active.reshape((-1,) + (1,) * p.ndim)
-        score.add_((bits.to(p.dtype) - p) * mask)
-        return (bits * self.bit_weights).sum(dim=-1, dtype=torch.int32)
+        return (bits * self.bit_weights).sum(dim=-1, dtype=torch.int32), (bits.to(p.dtype) - p) * mask
 
     def forward(
         self,
@@ -233,6 +244,16 @@ def _row_times_state(row: Tensor, state: Tensor) -> Tensor:
     return (row * state).sum(dim=-1, dtype=torch.int32) & 255
 
 
+def _apply_scores(
+    model: RRT, optimizer: torch.optim.Optimizer, derivatives: dict[str, Tensor]
+) -> None:
+    # The optimizer consumes hand-computed derivatives; there is no backward graph.
+    for name, parameter in model.logits.items():
+        parameter.grad = derivatives[name]
+    optimizer.step()
+    optimizer.zero_grad(set_to_none=True)
+
+
 def _accumulate_gradients(
     gradients: dict[str, Tensor], scores: dict[str, Tensor], cost: Tensor
 ) -> None:
@@ -267,8 +288,5 @@ def train_batch(
         feedback=feedback,
         timeout_penalty=timeout_penalty,
     )
-    optimizer.zero_grad(set_to_none=True)
-    for name, parameter in model.logits.items():
-        parameter.grad = estimate.gradients[name]
-    optimizer.step()
+    _apply_scores(model, optimizer, estimate.gradients)
     return estimate

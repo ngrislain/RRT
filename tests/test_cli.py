@@ -14,6 +14,8 @@ from pathlib import Path
 from unittest.mock import patch
 from zipfile import ZipFile
 
+import torch
+
 # TensorBoard does not ship type information for its event reader.
 from tensorboard.backend.event_processing import event_accumulator  # type: ignore[import-untyped]
 
@@ -39,6 +41,31 @@ def _rrt(cwd: Path, *args: str, **settings: str) -> subprocess.CompletedProcess[
 
 
 class TestCli(unittest.TestCase):
+    def test_s9_resume_preserves_partial_block_rng_and_stream_position(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            corpus = root / "corpus.txt"
+            corpus.write_bytes(b"abcdefghijklm")
+            options = (
+                "online", "--input", str(corpus), "--backend", "eager", "--device", "cpu",
+                "--width", "3", "--lanes", "2", "--block-size", "3",
+                "--checkpoint-every", "2", "--restart-probability", "0:1,3:0.25",
+            )
+            _rrt(root, *options, "--output", "whole.pt")
+            _rrt(root, *options, "--max-bytes", "6", "--output", "prefix.pt")
+            saved = torch.load(root / "prefix.resume.pt", weights_only=True)
+            self.assertEqual(saved["trainer"]["scored"], 5)
+            self.assertEqual(saved["trainer"]["block_ticks"], 2)
+            resumed = _rrt(
+                root, "online", "--resume", "prefix.resume.pt", "--backend", "eager",
+                "--output", "continued.pt",
+            )
+            self.assertIn("Scored 12 next bytes", resumed.stderr)
+            whole = torch.load(root / "whole.pt", weights_only=True)["model"]
+            continued = torch.load(root / "continued.pt", weights_only=True)["model"]
+            for name, tensor in whole.items():
+                torch.testing.assert_close(continued[name], tensor, rtol=0, atol=0)
+
     def test_s8_online_stream_uses_both_schedules_and_scores_the_final_byte(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

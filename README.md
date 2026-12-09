@@ -23,6 +23,12 @@ train through EOF; archive checksum verification requires consuming the
 full stream. See [Online training](docs/training.md) for the estimator
 and schedule tuning.
 
+Online training logs every 10 scored bytes and saves a resumable snapshot
+every 1,000 by default, as well as on Ctrl-C. To continue, replay the same
+input and pass `--resume output/wikipedia-en-online.resume.pt`. See
+[resuming online training](docs/training.md#resume-online-training) for
+the full command.
+
 ### Fixed-window training
 
 To train on fixed windows, stream the full English Wikipedia article dump:

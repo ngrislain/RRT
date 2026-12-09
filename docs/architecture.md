@@ -300,9 +300,10 @@ probabilities per entry: storing them as `float32` takes 32 bytes per
 coefficient. Probability sharing or quantization can reduce that traffic.
 The experimental Triton backend implements the general-probability matrix
 draw with each matvec and accumulates its scores in the same kernel. The
-[CLI trainer](training.md#stream-a-corpus-with-the-current-cli) uses the
-compiled PyTorch update. The fair-bit,
-quantized, and single-program loop variants remain implementation options.
+[CLI trainer](training.md#compiled-online-updates) defaults to the compiled
+PyTorch update. Online training samples large matrices in row tiles and
+compiles the per-tile reward-credit reduction. Fair-bit and quantized
+sampling remain implementation options.
 
 ## References
 

@@ -120,9 +120,14 @@ b_{i,t+1}=\beta b_{i,t}+(1-\beta)r_{i,t},\qquad 0\le\beta<1.
 $$
 
 Subtract this baseline against the **current** score: it can depend on
-earlier draws in the trace. The trainer keeps only the current score,
-eligibility trace, and accumulated gradient. It averages $\widehat g_t$
-over the block and passes its negative to Adam to maximize reward.
+earlier draws in the trace. During prediction, the trainer adds each draw's
+score to its lane trace and reduces the baseline correction across lanes
+into a shared-size buffer. Scoring combines that correction with the
+reward-weighted traces. There is no separate matrix-sized current-score
+buffer per lane, and an unmatched forecast never contributes its correction.
+The trainer averages $\widehat g_t$ over the block and supplies its negative
+directly to Adam. The logits do not track autograd and the trainer does not
+differentiate through sampled bits, byte arithmetic, or `STOP`.
 After each optimizer step it clears the traces and discount ages and
 refreshes the probabilities. Surviving lanes retain their byte state.
 The update estimates the block's conditional objective, with credit
@@ -154,7 +159,40 @@ The [`OnlineTrainer.predict` and `score` API](../src/rrt/online.py)
 exposes the ensemble forecast separately from the scored report.
 `uv run rrt monitor` shows `online/mean_reward`, lane and ensemble
 Hamming errors, stop/timeout/idle rates, reboots, and the active
-schedules. `--log-every` sets the sampling interval in scored bytes.
+schedules. `--log-every` sets the sampling interval in scored bytes
+(default 10).
+
+### Resume online training
+
+The online trainer atomically replaces a `*.resume.pt` snapshot next to
+the final weights file every 1,000 scored bytes by default. Change
+`[online].checkpoint_every` or pass `--checkpoint-every`. Setting it to `0`
+keeps only the exit saves. A snapshot is also saved on completion or Ctrl-C
+after the last safe scored-byte boundary. The final `.pt` file is a weights
+export; use the `.resume.pt` file to continue training.
+
+The snapshot preserves the logits, Adam state, random generator, lane
+states, partial-block credit, schedules, and input position. For a file,
+the trainer seeks to the saved position. For stdin, replay the same stream
+from byte zero; the trainer skips bytes it already consumed. Resume on the
+original device type. `--max-bytes` is an absolute limit on the stream,
+including the bytes already consumed.
+
+```sh
+set -o pipefail
+uv run rrt data --corpus wikipedia --language en --no-cache |
+  uv run rrt online --input - --resume output/wikipedia-en-online.resume.pt \
+    --max-bytes 20000 --output output/wikipedia-en-continued.pt
+```
+
+### Compiled online updates
+
+Online training compiles matrix sampling, multiplication, and the
+reward-credit reduction with PyTorch. Large matrices are sampled in row
+tiles to bound random draws and reduction scratch memory. Every tile uses
+the same pre-update state. The trainer checks `STOP` after all tiles have
+produced the new state. `--backend eager` uses the same estimator without
+compilation.
 
 ## Train with fixed windows
 

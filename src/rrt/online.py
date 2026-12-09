@@ -3,12 +3,13 @@
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from typing import Generic, TypeVar
+from functools import partial
+from typing import Generic, TypedDict, TypeVar
 
 import torch
 from torch import Tensor
 
-from .training import RRT, _Rollout
+from .training import RRT, _apply_scores, _Rollout, _row_times_state
 
 _Number = TypeVar("_Number", int, float)
 
@@ -66,13 +67,38 @@ class OnlineReport:
 
 @dataclass(frozen=True)
 class _Pending:
-    rollout: _Rollout
-    stopped: Tensor
+    output: Tensor
+    timed_out: Tensor
     count: int
     prediction: int | None
+    timeouts: int
     reboots: int
+    matrix_draws: int
     cap: int
     restart_probability: float
+
+
+class OnlineState(TypedDict):
+    """State at a scored-byte boundary, excluding model and optimizer weights."""
+
+    state: Tensor
+    alive: Tensor
+    feedback_byte: Tensor
+    baseline: Tensor
+    weight: Tensor
+    traces: dict[str, Tensor]
+    gradients: dict[str, Tensor]
+    generator: Tensor
+    scored: int
+    block_ticks: int
+
+
+def _broadcast(values: Tensor, tensor: Tensor) -> Tensor:
+    return values.reshape((-1,) + (1,) * (tensor.ndim - 1))
+
+
+def _credit(gradient: Tensor, trace: Tensor, correction: Tensor, earned: Tensor) -> None:
+    gradient.add_((trace * _broadcast(earned, trace)).sum(0) - correction)
 
 
 class OnlineTrainer:
@@ -92,6 +118,7 @@ class OnlineTrainer:
         baseline_decay: float = 0.95,
         timeout_penalty: float = 1.0,
         feedback: bool = False,
+        compiled: bool = False,
     ) -> None:
         if lanes < 1 or block_size < 1:
             raise ValueError("lanes and block size must be positive")
@@ -116,11 +143,19 @@ class OnlineTrainer:
         self._generator = generator
         self._device = model.bit_weights.device
         self._probabilities = {name: p.detach().sigmoid() for name, p in model.logits.items()}
-        self._scores = {
+        self._traces = {
             name: p.new_zeros((lanes, *p.shape)) for name, p in self._probabilities.items()
         }
-        self._traces = {name: torch.zeros_like(score) for name, score in self._scores.items()}
+        self._corrections = {name: torch.zeros_like(p) for name, p in self._probabilities.items()}
         self._gradients = {name: torch.zeros_like(p) for name, p in self._probabilities.items()}
+        # Bound matrix draw and reduction scratch space without changing the state width.
+        bytes_per_row = lanes * model.width * 8 * self._probabilities["A"].element_size()
+        rows = max(1, (128 * 2**20) // bytes_per_row)
+        self._tiles = tuple(slice(start, start + rows) for start in range(0, model.width, rows))
+        self._tile_kernel = (
+            torch.compile(self._apply_tile, fullgraph=True) if compiled else self._apply_tile
+        )
+        self._credit = torch.compile(_credit, fullgraph=True) if compiled else _credit
         self._state = torch.zeros((lanes, model.width), dtype=torch.int32, device=self._device)
         self._alive = torch.zeros(lanes, dtype=torch.bool, device=self._device)
         self._feedback_byte = torch.zeros(lanes, dtype=torch.int32, device=self._device)
@@ -146,40 +181,77 @@ class OnlineTrainer:
             reset = torch.rand(
                 self.lanes, device=self._device, generator=self._generator
             ) < rate
+        reboots = int(reset.sum().item())
         self._alive |= reset
-        self._weight = torch.where(reset, 1.0, self._weight)
-        for name, score in self._scores.items():
-            score.zero_()
-            keep = (~reset).reshape((-1,) + (1,) * (score.ndim - 1))
-            self._traces[name].mul_(keep)
-        if bool(reset.any()):
-            fresh = self.model._draw(
-                self._probabilities["S0"], self._scores["S0"], reset, self._generator
-            )
+        for correction in self._corrections.values():
+            correction.zero_()
+        if reboots:
+            self._weight = torch.where(reset, 1.0, self._weight)
+            for trace in self._traces.values():
+                trace.mul_(_broadcast(~reset, trace))
+        baseline = self._weight * self._baseline
+        if reboots:
+            fresh = self._draw(baseline, "S0", reset)
             self._state = torch.where(reset[:, None], fresh, self._state)
             self._feedback_byte = torch.where(reset, 0, self._feedback_byte)
         if bool(self._alive.any()):
             rollout = self.model._rollout_byte(
                 self._state, byte, self._feedback_byte, self._alive,
-                self._probabilities, self._scores, max_updates=cap, generator=self._generator,
+                partial(self._draw, baseline), partial(self._update_matrix, baseline),
+                max_updates=cap,
             )
         else:
             empty = torch.zeros_like(self._feedback_byte)
             rollout = _Rollout(self._state, empty, self._alive, empty.sum())
         stopped = self._alive & ~rollout.timed_out
-        count = int(stopped.sum().item())
-        prediction = None
-        if count:
-            votes = ((rollout.output[:, None] & self.model.bit_weights) != 0) & stopped[:, None]
-            prediction = int(((votes.sum(0) * 2 > count) * self.model.bit_weights).sum().item())
+        count_tensor = stopped.sum()
+        votes = ((rollout.output[:, None] & self.model.bit_weights) != 0) & stopped[:, None]
+        majority = ((votes.sum(0) * 2 > count_tensor) * self.model.bit_weights).sum()
+        count, predicted, timeouts, draws = torch.stack(
+            (count_tensor, majority, rollout.timed_out.sum(), rollout.matrix_draws)
+        ).tolist()
+        prediction = predicted if count else None
         self._state = torch.where(stopped[:, None], rollout.state, 0)
         self._alive = stopped
         self._pending = _Pending(
-            rollout, stopped, count, prediction, int(reset.sum().item()), cap, rate,
+            rollout.output, rollout.timed_out, count, prediction, timeouts, reboots, draws, cap, rate,
         )
-        for name, score in self._scores.items():
-            self._traces[name].add_(score)
         return prediction
+
+    def _record_draw(
+        self, p: Tensor, uniforms: Tensor, active: Tensor, baseline: Tensor,
+        trace: Tensor, correction: Tensor,
+    ) -> Tensor:
+        packed, score = self.model._sample(p, uniforms, active)
+        trace.add_(score)
+        correction.add_((score * _broadcast(baseline, score)).sum(0))
+        return packed
+
+    def _draw(self, baseline: Tensor, name: str, active: Tensor) -> Tensor:
+        p, trace = self._probabilities[name], self._traces[name]
+        uniforms = torch.rand(trace.shape, dtype=p.dtype, device=p.device, generator=self._generator)
+        return self._record_draw(p, uniforms, active, baseline, trace, self._corrections[name])
+
+    def _apply_tile(
+        self, p: Tensor, uniforms: Tensor, state: Tensor, active: Tensor,
+        baseline: Tensor, trace: Tensor, correction: Tensor,
+    ) -> Tensor:
+        matrix = self._record_draw(p, uniforms, active, baseline, trace, correction)
+        return (matrix * state[:, None, :]).sum(dim=-1, dtype=torch.int32) & 255
+
+    def _update_matrix(
+        self, baseline: Tensor, state: Tensor, active: Tensor, stop_row: Tensor, _seed: int
+    ) -> tuple[Tensor, Tensor]:
+        updated = torch.empty_like(state)
+        p, trace, correction = self._probabilities["A"], self._traces["A"], self._corrections["A"]
+        for rows in self._tiles:
+            tile = trace[:, rows]
+            uniforms = torch.rand(tile.shape, dtype=p.dtype, device=p.device, generator=self._generator)
+            updated[:, rows] = self._tile_kernel(
+                p[rows], uniforms, state, active, baseline, tile, correction[rows]
+            )
+        state = torch.where(active[:, None], updated, state)
+        return state, active & (_row_times_state(stop_row, state) != self.model.stop)
 
     @torch.no_grad()
     def score(self, target: int) -> OnlineReport:
@@ -189,14 +261,17 @@ class OnlineTrainer:
             raise RuntimeError("score requires a pending prediction")
         if not 0 <= target <= 255:
             raise ValueError("the target must be a byte (0–255)")
-        distance = self.model.bit_counts[(pending.rollout.output ^ target).to(torch.int64)]
-        matched = (8 - distance) * pending.stopped
-        reward = matched - self.timeout_penalty * pending.rollout.timed_out
-        for name, score in self._scores.items():
-            shape = (-1,) + (1,) * (score.ndim - 1)
-            earned = (self._weight * reward).reshape(shape)
-            baseline = (self._weight * self._baseline).reshape(shape)
-            self._gradients[name].add_((earned * self._traces[name] - baseline * score).sum(0))
+        distance = self.model.bit_counts[(pending.output ^ target).to(torch.int64)]
+        matched = (8 - distance) * self._alive
+        reward = matched - self.timeout_penalty * pending.timed_out
+        earned = self._weight * reward
+        for name, trace in self._traces.items():
+            gradient, correction = self._gradients[name], self._corrections[name]
+            if name == "A":
+                for rows in self._tiles:
+                    self._credit(gradient[rows], trace[:, rows], correction[rows], earned)
+            else:
+                self._credit(gradient, trace, correction, earned)
         self._baseline.mul_(self.baseline_decay).add_(reward, alpha=1 - self.baseline_decay)
         self._weight.mul_(self.discount)
         if self.feedback:
@@ -206,21 +281,49 @@ class OnlineTrainer:
         self._pending = None
         if self._block_ticks == self.block_size:
             self._update_parameters()
-        hamming = (distance * pending.stopped).sum().item() / pending.count if pending.count else None
+        mean_reward, hamming_sum = torch.stack(
+            (reward.mean(), (distance * self._alive).sum())
+        ).tolist()
         return OnlineReport(
             step=self._scored,
-            mean_reward=float(reward.mean().item()),
-            mean_hamming=hamming,
+            mean_reward=mean_reward,
+            mean_hamming=hamming_sum / pending.count if pending.count else None,
             ensemble_hamming=(
                 (pending.prediction ^ target).bit_count() if pending.prediction is not None else None
             ),
             stopped=pending.count,
-            timeouts=int(pending.rollout.timed_out.sum().item()),
+            timeouts=pending.timeouts,
             reboots=pending.reboots,
-            matrix_draws=int(pending.rollout.matrix_draws.item()),
+            matrix_draws=pending.matrix_draws,
             max_updates=pending.cap,
             restart_probability=pending.restart_probability,
         )
+
+    def state_dict(self) -> OnlineState:
+        """Capture a resumable state between predictions, including partial-block credit."""
+        if self._pending is not None:
+            raise RuntimeError("checkpointing requires a scored-byte boundary")
+        return OnlineState(
+            state=self._state, alive=self._alive, feedback_byte=self._feedback_byte,
+            baseline=self._baseline, weight=self._weight, traces=self._traces,
+            gradients=self._gradients, generator=self._generator.get_state(),
+            scored=self._scored, block_ticks=self._block_ticks,
+        )
+
+    @torch.no_grad()
+    def load_state_dict(self, saved: OnlineState) -> None:
+        """Restore a checkpoint after loading the corresponding model and optimizer."""
+        self._state.copy_(saved["state"])
+        self._alive.copy_(saved["alive"])
+        self._feedback_byte.copy_(saved["feedback_byte"])
+        self._baseline.copy_(saved["baseline"])
+        self._weight.copy_(saved["weight"])
+        for name, trace in self._traces.items():
+            trace.copy_(saved["traces"][name])
+            self._gradients[name].copy_(saved["gradients"][name])
+        self._generator.set_state(saved["generator"])
+        self._scored, self._block_ticks = saved["scored"], saved["block_ticks"]
+        self._probabilities = {name: p.sigmoid() for name, p in self.model.logits.items()}
 
     @torch.no_grad()
     def finish(self) -> None:
@@ -231,13 +334,12 @@ class OnlineTrainer:
         self._closed = True
 
     def _update_parameters(self) -> None:
-        self.optimizer.zero_grad(set_to_none=True)
-        divisor = self.lanes * self._block_ticks
-        for name, parameter in self.model.logits.items():
-            parameter.grad = -self._gradients[name] / divisor
+        for gradient in self._gradients.values():
+            gradient.mul_(-1 / (self.lanes * self._block_ticks))
+        _apply_scores(self.model, self.optimizer, self._gradients)
+        for name, trace in self._traces.items():
             self._gradients[name].zero_()
-            self._traces[name].zero_()
-        self.optimizer.step()
+            trace.zero_()
         self._probabilities = {name: p.sigmoid() for name, p in self.model.logits.items()}
         self._weight.fill_(1)
         self._block_ticks = 0

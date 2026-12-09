@@ -1,5 +1,86 @@
 # RRT experiment log
 
+## 2026-12-08 — Torch-only online memory and throughput
+
+Repeat the width-1,024, eight-lane Metal trial below with `compiled=True`
+on `OnlineTrainer`, four warm-up bytes and twelve measured bytes per
+trial. The estimator now accumulates the baseline correction into shared
+buffers and compiles the tiled draw and reward reduction.
+
+Across three warm trials, median throughput rose from **56.876 to
+83.312 bytes/s**, and sampled driver allocation fell from **2.008 to
+1.008 GiB**. Each trial still used exactly one matrix draw per lane per
+byte. Raw samples are in `output/benchmark-width-2026-12-08.jsonl`.
+
+## 2026-12-08 — Eight-lane Torch and JAX benchmark
+
+Historical comparison from before the experimental JAX backend was
+removed. The JAX invocations below describe the earlier setup.
+
+**Question.** How fast is online training at width 1,024, and what wider
+states fit on this Mac's GPU?
+
+**Setup.** JAX backend working tree based on `99013c0`, Apple M4 Max
+with 64 GiB unified memory, Torch 2.15.0 and JAX 0.12.1. Use eight lanes,
+one allowed matrix update per byte, block size four, Adam learning rate
+0.01, seed zero, discount one and reboot probability `1/64`. Repeat
+`RRT benchmark on a fixed byte stream.\n`. Pin the input clock
+coefficient and stop row to select the last coordinate, and pin the
+last rows of `A`, `S0`, and `c` to clear that coordinate. This forces
+each lane to use exactly one matrix draw and stop at every byte.
+Time complete `predict`/`score` calls, including Adam steps but excluding
+four warm-up bytes. Use 12 measured bytes at width 1,024 and eight for
+the GPU memory sweep. For the repeated width-1,024 measurements,
+synchronize compiled work before and after timing. Metal memory figures
+are the highest sampled driver allocations after synchronization,
+including cached allocations.
+
+Local driver and raw results:
+`output/benchmark-online-width.py` and
+`output/benchmark-width-2026-12-08.jsonl`.
+To rerun the width-1,024 CPU comparison:
+
+```sh
+uv run --locked --extra jax python output/benchmark-online-width.py torch cpu 1024
+uv run --locked --extra jax python output/benchmark-online-width.py jax cpu 1024
+```
+
+**Width 1,024.** Median stream throughput across three isolated runs:
+
+- Compiled Torch on CPU: **10.056 bytes/s**.
+- Compiled JAX on the same CPU: **2.220 bytes/s**.
+- Compiled Torch on Metal: **56.876 bytes/s**, with **2.01 GiB** of sampled
+  driver memory.
+
+**GPU sweep.** With the Torch allocation cap set to 80% of Metal's
+recommended working set (41.47 GiB), width 5,376 completed at
+0.595 bytes/s and 41.17 GiB of sampled driver memory. Width 5,632
+exceeded the cap during score accumulation. At the full recommended cap
+of 51.84 GiB, width **6,144** completed at **0.700 bytes/s** and **49.54 GiB**
+of sampled driver memory. Width **6,208** ran out of memory during score
+accumulation. This brackets the largest successful tested width for the
+eight-lane benchmark; it is not a limit measured for an entire corpus.
+
+```sh
+uv run --locked --extra jax python output/benchmark-online-width.py \
+  torch mps 6144 --steps 8 --memory-fraction 1.0
+```
+
+**JAX Metal.** Apple's `jax-metal` 0.1.1 plugin detected the GPU, but
+rejected the StableHLO emitted by JAX 0.12.1 on even an integer scalar
+test. With JAX 0.4.35 in an isolated environment, the scalar test passed
+but a width-four rollout did not return after 90 seconds. The community
+`metaljax` 0.12.0 plugin, with JAX 0.12.0.1, subsequently passed a compiled
+integer smoke test, a width-32, two-lane RRT run, and the width-1,024
+benchmark on `MetalDevice(id=0)`. Median throughput across three warm,
+synchronized runs was **16.095 bytes/s**, versus **56.876 bytes/s** for
+Torch on the same GPU.
+
+```sh
+JAX_PLATFORMS=metal uv run --locked --with 'metaljax==0.12.0' \
+  python output/benchmark-online-width.py jax mps 1024
+```
+
 ## 2026-12-07 — Longer windows on repository text
 
 **Question.** Does the loss improve with 128 prediction targets per

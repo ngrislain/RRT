@@ -12,7 +12,15 @@
   the mean sequence return.
 - `rrt online` maintains independent lanes on one byte stream, with
   REINFORCE eligibility traces and scheduled matrix caps and reboot rates.
-  The default is 32 lanes with a 256-byte state per lane.
+  The default is eight lanes with a 256-byte state per lane.
+- Online training saves resumable checkpoints periodically and on Ctrl-C,
+  controlled by `[online].checkpoint_every`.
+
+### Changed
+
+- Online training uses compiled Torch row tiles and reward reduction with
+  autograd disabled. Progress and TensorBoard log every ten scored bytes
+  by default.
 
 ## [0.2.0] — 2026-12-07
 

@@ -15,14 +15,15 @@ output = "output/rrt.pt"
 
 [online]
 width = 256
-lanes = 32
+lanes = 8
 block_size = 64
 max_updates = 4
 restart_probability = 0.015625
 discount = 1.0
 baseline_decay = 0.95
 max_bytes = 0
-log_every = 64
+log_every = 10
+checkpoint_every = 1000
 output = "output/rrt-online.pt"
 
 [monitor]

@@ -18,6 +18,49 @@ def _pin(model: RRT, name: str, values: Sequence[int] | Sequence[Sequence[int]])
 
 
 class TestTraining(unittest.TestCase):
+    def test_s10_matrix_row_tiles_use_the_same_pre_update_state(self) -> None:
+        model = RRT(3)
+        _pin(model, "S0", [250, 0, 0])
+        _pin(model, "b", [3, 1, 1])
+        _pin(model, "c", [0, 0, 0])
+        _pin(model, "u", [0, 0, 1])
+        _pin(model, "v", [0, 1, 0])
+        _pin(model, "A", [[2, 7, 0], [5, 0, 0], [0, 0, 0]])
+        trainer = OnlineTrainer(
+            model, torch.optim.SGD(model.parameters(), lr=0.01),
+            generator=torch.Generator().manual_seed(1), lanes=2, block_size=2,
+            max_updates=parse_schedule("1", int), restart_probability=parse_schedule("1", float),
+        )
+        trainer._tiles = (slice(0, 1), slice(1, 2), slice(2, 3))
+        self.assertEqual(trainer.predict(3), 15)
+        report = trainer.score(15)
+        self.assertEqual((report.mean_reward, report.matrix_draws), (8, 2))
+
+    def test_s7_online_baseline_credits_only_current_draw_without_autograd(self) -> None:
+        model = RRT(1)
+        for name, value in (("S0", 1), ("b", 0), ("c", 0), ("u", 0), ("v", 0)):
+            _pin(model, name, [value])
+        model.logits["v"][0, 0] = 0
+        trainer = OnlineTrainer(
+            model, torch.optim.SGD(model.parameters(), lr=0.1),
+            generator=torch.Generator().manual_seed(4), lanes=1, block_size=4,
+            max_updates=parse_schedule("0", int), restart_probability=parse_schedule("0.00001", float),
+            discount=0.5, baseline_decay=0,
+        )
+        first_bit = trainer.predict(0)
+        first = trainer.score(1)
+        second_bit = trainer.predict(1)
+        second = trainer.score(0)
+        trainer.predict(1)
+        trainer.finish()
+        assert first_bit is not None and second_bit is not None
+        z0, z1 = first_bit - 0.5, second_bit - 0.5
+        direction = first.mean_reward * z0 + 0.5 * (
+            second.mean_reward * (z0 + z1) - first.mean_reward * z1
+        )
+        self.assertAlmostEqual(model.logits["v"][0, 0].item(), 0.1 * direction / 2, places=6)
+        self.assertTrue(all(not p.requires_grad and p.grad is None for p in model.parameters()))
+
     def test_s7_timeout_idles_until_scheduled_reboot(self) -> None:
         model = RRT(1)
         for name, value in (("S0", 1), ("A", 0), ("b", 0), ("c", 0), ("u", 1), ("v", 1)):
