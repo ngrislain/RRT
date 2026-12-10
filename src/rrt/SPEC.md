@@ -71,16 +71,28 @@ The command uses S5 configuration precedence and checkpoint safety, and
 logs online metrics and active schedules to TensorBoard every ten scored
 bytes by default.
 
-**S9 — Online checkpoints.** `rrt online` writes a `*.resume.pt` snapshot
-every `--checkpoint-every` scored bytes (default 1,000) and on exit or
-Ctrl-C at a scored boundary. Writes atomically preserve the previous
-snapshot until complete. `--resume` restores logits, Adam, generator,
-lanes, partial-block credit, schedules, and the input cursor on the
-original device type. Stdin resumes by replaying from the beginning and
-skipping the already processed bytes.
+**S9 — Online checkpoints.** `rrt online` uses an unused output path for
+its only checkpoint. It saves every `--checkpoint-every`
+scored bytes (default 1,000) and at the last scored boundary on completion
+or Ctrl-C. Writes atomically preserve the previous snapshot until complete.
+`--resume` reads a checkpoint, including legacy `*.resume.pt` files, without
+modifying it. It restores logits, Adam, generator, lanes, partial-block
+credit, schedules, and the input cursor on the original device type.
+Stopping at a partial block leaves its credit pending in the checkpoint.
+Stdin resumes by replaying from the beginning and skipping the already
+processed bytes.
 
 **S10 — Compiled online score accumulation.** A matrix update samples
 row tiles using the pre-update vector, then checks `STOP` on the assembled
 state. The trainer retains one eligibility trace per lane and reduces
 the pre-draw baseline correction across lanes as it samples. Scoring
 uses that correction only after observing the target.
+
+**S11 — Initialization.** Fresh models sample near a deterministic byte
+template. A template bit of zero gives probability `eps`; a one gives
+`1 - eps`. Six `eps_*` settings independently control the bit-flip
+probabilities for `S0`, `A`, `b`, `c`, `u`, and `v`. Values must be in
+`(0, 0.5]` or `auto` for the width-scaled defaults. With `STOP=0`, the
+matrix template keeps identity data registers, copies the input-clock
+byte to the readout when a separate register exists, and clears the
+clock. Resume uses the saved logits.

@@ -12,7 +12,7 @@
   the mean sequence return.
 - `rrt online` maintains independent lanes on one byte stream, with
   REINFORCE eligibility traces and scheduled matrix caps and reboot rates.
-  The default is eight lanes with a 256-byte state per lane.
+  The default is 32 lanes with a 256-byte state per lane.
 - Online training saves resumable checkpoints periodically and on Ctrl-C,
   controlled by `[online].checkpoint_every`.
 
@@ -21,6 +21,11 @@
 - Online training uses compiled Torch row tiles and reward reduction with
   autograd disabled. Progress and TensorBoard log every ten scored bytes
   by default.
+- `rrt online` writes one resumable checkpoint to `--output`. `--resume`
+  reads the starting checkpoint without changing it, including legacy
+  `.resume.pt` files.
+- Fresh models use a sparse near-identity and copy-readout initialization,
+  with separate configurable bit-flip probabilities for each tensor.
 
 ## [0.2.0] — 2026-12-07
 

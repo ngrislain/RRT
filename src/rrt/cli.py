@@ -41,10 +41,21 @@ if TYPE_CHECKING:
     from .online import OnlineReport
     from .training import RRT
 
+
+def _epsilon(value: str) -> float | None:
+    return None if value == "auto" else float(value)
+
+
 _MODEL_OPTIONS = (
     ("input", Path, "Corpus file or - for stdin; otherwise prompt or use the demo"),
     ("width", int, "Number of bytes in the model state"),
     ("stop", int, "Designated stop byte"),
+    ("eps_s0", _epsilon, "Initial bit flip probability for S0; auto is 0.1/(8*width)"),
+    ("eps_a", _epsilon, "Initial bit flip probability for A; auto is min(0.01, 1/(8*width^2))"),
+    ("eps_b", _epsilon, "Initial bit flip probability for b; auto is 0.1/(8*width)"),
+    ("eps_c", _epsilon, "Initial bit flip probability for c; auto is 0.1/(8*width)"),
+    ("eps_u", _epsilon, "Initial bit flip probability for u; auto is 0.01/(8*width)"),
+    ("eps_v", _epsilon, "Initial bit flip probability for v; auto is 0.1/(8*width)"),
     ("learning_rate", float, "Adam learning rate"),
     ("timeout_penalty", float, "Extra cost of timing out beyond the missed-byte cost"),
     ("feedback", str, "Reward source: none or hamming"),
@@ -72,7 +83,7 @@ _ONLINE_OPTIONS = (
     ("max_bytes", int, "Stop after this many input bytes, or 0 for EOF"),
     ("log_every", int, "Scored bytes between monitoring samples"),
     ("checkpoint_every", int, "Scored bytes between resume snapshots; 0 saves only at exit"),
-    ("resume", Path, "Continue from a .resume.pt checkpoint"),
+    ("resume", Path, "Read-only online checkpoint to continue from"),
 )
 _RESUME_SETTINGS = (
     "width", "stop", "learning_rate", "timeout_penalty", "feedback", "seed", "lanes",
@@ -322,7 +333,10 @@ def _training_model(
     if args.backend not in ("auto", "torch", "eager"):
         raise ValueError("backend must be torch (compiled) or eager")
     device = _training_device(args.device)
-    model = RRT(args.width, stop=args.stop).to(device)
+    model = RRT(
+        args.width, stop=args.stop, eps_s0=args.eps_s0, eps_a=args.eps_a,
+        eps_b=args.eps_b, eps_c=args.eps_c, eps_u=args.eps_u, eps_v=args.eps_v,
+    ).to(device)
     execution = "compiled Torch" if args.backend != "eager" else "eager Torch"
     optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
     rng = torch.Generator(device=device).manual_seed(args.seed ^ 0x525254)
@@ -537,12 +551,7 @@ def _online(args: argparse.Namespace, console: Console, *, colorful: bool) -> No
             "max bytes must be 0 or at least 2; log every positive; checkpoint every nonnegative"
         )
     destination = _checkpoint_path(args.output)
-    checkpoint_path = destination.with_suffix(".resume.pt")
-    resume_path = args.resume.expanduser().resolve() if args.resume is not None else None
-    replace_checkpoint = resume_path == checkpoint_path.resolve()
-    if checkpoint_path.exists() and not replace_checkpoint:
-        raise ValueError(f"{checkpoint_path} already exists; use --resume or choose a new --output path")
-    saved = load_online_checkpoint(resume_path) if resume_path is not None else None
+    saved = load_online_checkpoint(args.resume.expanduser()) if args.resume is not None else None
     if saved is not None:
         for name, value in saved["settings"].items():
             setattr(args, name, value)
@@ -591,19 +600,19 @@ def _online(args: argparse.Namespace, console: Console, *, colorful: bool) -> No
     source_hint: str | None = None
     if input_path is not None:
         source_hint = "-" if streaming else str(input_path.resolve())
-    last_checkpoint = scored if replace_checkpoint else -1
+    last_checkpoint: int | None = None
 
     def checkpoint() -> None:
-        nonlocal replace_checkpoint, last_checkpoint
+        nonlocal last_checkpoint
         snapshot = OnlineCheckpoint(
             model=model.state_dict(), optimizer=optimizer.state_dict(),
             trainer=trainer.state_dict(), device=model.bit_weights.device.type,
             settings={name: getattr(args, name) for name in _RESUME_SETTINGS},
             source=source_hint, last_byte=current,
         )
-        save_online_checkpoint(checkpoint_path, snapshot, replace=replace_checkpoint)
-        replace_checkpoint, last_checkpoint = True, scored
-        console.print(Text(f"Resume checkpoint at byte {scored:,}: {checkpoint_path}"), soft_wrap=True)
+        save_online_checkpoint(destination, snapshot, replace=last_checkpoint is not None)
+        last_checkpoint = scored
+        console.print(Text(f"Resume checkpoint at byte {scored:,}: {destination}"), soft_wrap=True)
 
     with source as stream:
         if saved is None:
@@ -662,11 +671,9 @@ def _online(args: argparse.Namespace, console: Console, *, colorful: bool) -> No
                     raise KeyboardInterrupt
                 if not scored:
                     raise ValueError("online training requires at least two bytes")
-                trainer.finish()
                 progress.update(task, completed=scored, total=scored, metrics=metrics)
             finally:
                 signal.signal(signal.SIGINT, original_sigint)
-    _save(model, destination)
     console.print(Text(f"Scored {scored:,} next bytes. Checkpoint saved."))
     print(destination)
 

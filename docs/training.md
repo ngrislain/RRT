@@ -131,8 +131,9 @@ differentiate through sampled bits, byte arithmetic, or `STOP`.
 After each optimizer step it clears the traces and discount ages and
 refreshes the probabilities. Surviving lanes retain their byte state.
 The update estimates the block's conditional objective, with credit
-truncated across optimizer boundaries. At EOF the final partial block
-is applied, and a last forecast with no target makes no contribution.
+truncated across optimizer boundaries. A last forecast with no target
+makes no contribution. The Python API can apply a final partial block
+with `OnlineTrainer.finish()`.
 
 ## Run and schedule online training
 
@@ -162,14 +163,56 @@ Hamming errors, stop/timeout/idle rates, reboots, and the active
 schedules. `--log-every` sets the sampling interval in scored bytes
 (default 10).
 
+### Structured initialization
+
+Fresh models start from a byte template. For a template bit $B^*$,
+the initial Bernoulli probability is
+$p=\epsilon+(1-2\epsilon)B^*$ and the parameter is its logit.
+A template byte of `1` therefore starts with only its low bit near one.
+Each epsilon can be set separately in `[online]` or `[train]` in
+[`rrt.toml`](../rrt.toml), or with the corresponding CLI flag:
+
+```toml
+[online]
+eps_s0 = "auto"
+eps_a = "auto"
+eps_b = "auto"
+eps_c = "auto"
+eps_u = "auto"
+eps_v = "auto"
+```
+
+For width $N$, `auto` resolves to:
+
+- `eps_a`: $\min(0.01,1/(8N^2))$, at most one expected flipped bit per matrix.
+- `eps_u`: $0.01/(8N)$, for a near-deterministic stopping row.
+- `eps_s0`, `eps_b`, `eps_c`, `eps_v`: $0.1/(8N)$ per vector or row.
+
+Numeric overrides must be in $(0,0.5]$, for example `--eps-v 0.0005`.
+With the default `STOP=0`, the template injects the input into the last
+state byte, which serves as the stopping clock. One matrix update copies
+that byte into the first register and clears the clock. The other data
+registers start near identity, and the output row selects the first
+register. In the noiseless template, a nonzero input therefore gives
+the previous-byte prediction for the next target. A zero input can
+stop immediately. Width one shares the clock with the readout. For a
+nonzero `STOP`, the template preserves the designated value in the clock
+and injects into a separate data byte when available. Resuming a run
+restores its learned logits.
+
 ### Resume online training
 
-The online trainer atomically replaces a `*.resume.pt` snapshot next to
-the final weights file every 1,000 scored bytes by default. Change
-`[online].checkpoint_every` or pass `--checkpoint-every`. Setting it to `0`
-keeps only the exit saves. A snapshot is also saved on completion or Ctrl-C
-after the last safe scored-byte boundary. The final `.pt` file is a weights
-export; use the `.resume.pt` file to continue training.
+The online trainer writes one resumable checkpoint at `--output`. It
+atomically saves progress every 1,000 scored bytes by default and at the
+last scored boundary on completion or Ctrl-C. Change
+`[online].checkpoint_every` or pass `--checkpoint-every`; `0` saves only
+at exit. The saved weights reflect the last completed optimizer block,
+with any unfinished block's credit preserved for resuming.
+
+Pass a checkpoint to `--resume` and choose a new `--output` path for each
+continuation. `--resume` leaves the starting checkpoint untouched. For
+runs made before this change, use the `*.resume.pt` file as input; the
+old weights export does not contain the training state.
 
 The snapshot preserves the logits, Adam state, random generator, lane
 states, partial-block credit, schedules, and input position. For a file,
@@ -181,7 +224,7 @@ including the bytes already consumed.
 ```sh
 set -o pipefail
 uv run rrt data --corpus wikipedia --language en --no-cache |
-  uv run rrt online --input - --resume output/wikipedia-en-online.resume.pt \
+  uv run rrt online --input - --resume output/wikipedia-en-online.pt \
     --max-bytes 20000 --output output/wikipedia-en-continued.pt
 ```
 

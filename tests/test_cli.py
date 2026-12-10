@@ -52,19 +52,44 @@ class TestCli(unittest.TestCase):
                 "--checkpoint-every", "2", "--restart-probability", "0:1,3:0.25",
             )
             _rrt(root, *options, "--output", "whole.pt")
-            _rrt(root, *options, "--max-bytes", "6", "--output", "prefix.pt")
-            saved = torch.load(root / "prefix.resume.pt", weights_only=True)
+            start = root / "prefix.resume.pt"
+            _rrt(root, *options, "--max-bytes", "6", "--output", start.name)
+            saved = torch.load(start, weights_only=True)
             self.assertEqual(saved["trainer"]["scored"], 5)
             self.assertEqual(saved["trainer"]["block_ticks"], 2)
-            resumed = _rrt(
-                root, "online", "--resume", "prefix.resume.pt", "--backend", "eager",
-                "--output", "continued.pt",
+            self.assertEqual(saved["width"], 3)
+            self.assertEqual(saved["stop"], saved["settings"]["stop"])
+
+            # Earlier resume checkpoints lacked the model metadata at the top level.
+            del saved["width"], saved["stop"]
+            torch.save(saved, start)
+            starting_bytes = start.read_bytes()
+            for output, limit, scored in (("prefix.pt", "0", 12), ("short.pt", "9", 8)):
+                with self.subTest(output=output):
+                    result = _rrt(
+                        root, "online", "--resume", start.name, "--backend", "eager",
+                        "--output", output, "--max-bytes", limit,
+                    )
+                    self.assertEqual(result.stdout.strip(), output)
+                    self.assertIn(f"Scored {scored} next bytes", result.stderr)
+                    branch = torch.load(root / output, weights_only=True)
+                    self.assertEqual(branch["trainer"]["scored"], scored)
+                    self.assertEqual(start.read_bytes(), starting_bytes)
+
+            self.assertEqual(
+                {path.name for path in root.glob("*.pt")},
+                {"whole.pt", start.name, "prefix.pt", "short.pt"},
             )
-            self.assertIn("Scored 12 next bytes", resumed.stderr)
             whole = torch.load(root / "whole.pt", weights_only=True)["model"]
-            continued = torch.load(root / "continued.pt", weights_only=True)["model"]
+            continued = torch.load(root / "prefix.pt", weights_only=True)["model"]
             for name, tensor in whole.items():
                 torch.testing.assert_close(continued[name], tensor, rtol=0, atol=0)
+
+            args = ["rrt", "online", "--resume", str(start), "--output", str(start)]
+            with patch.object(sys, "argv", args), redirect_stderr(StringIO()) as err:
+                self.assertEqual(main(), 2)
+            self.assertIn("already exists; choose a new --output path", err.getvalue())
+            self.assertEqual(start.read_bytes(), starting_bytes)
 
     def test_s8_online_stream_uses_both_schedules_and_scores_the_final_byte(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

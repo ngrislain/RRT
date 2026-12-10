@@ -29,7 +29,10 @@ def load_online_checkpoint(path: Path) -> OnlineCheckpoint:
     """Load a tensor-only snapshot on CPU before restoring the training device."""
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
     if not isinstance(checkpoint, dict) or checkpoint.get("format") != _FORMAT:
-        raise ValueError(f"{path} is not a resumable online checkpoint; use a .resume.pt file")
+        raise ValueError(
+            f"{path} is not a resumable online checkpoint; "
+            "use an online --output checkpoint or a legacy .resume.pt file"
+        )
     return OnlineCheckpoint(
         model=checkpoint["model"], optimizer=checkpoint["optimizer"],
         trainer=checkpoint["trainer"], settings=checkpoint["settings"],
@@ -41,11 +44,15 @@ def save_online_checkpoint(
     path: Path, checkpoint: OnlineCheckpoint, *, replace: bool
 ) -> None:
     """Publish a complete snapshot, leaving the previous one intact if writing fails."""
+    payload = {
+        **checkpoint, "format": _FORMAT,
+        "width": checkpoint["settings"]["width"], "stop": checkpoint["settings"]["stop"],
+    }
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=path.parent) as tmp:
         staged = Path(tmp) / "checkpoint.pt"
         with staged.open("wb") as file:
-            torch.save({**checkpoint, "format": _FORMAT}, file)
+            torch.save(payload, file)
             file.flush()
             os.fsync(file.fileno())
         if replace:

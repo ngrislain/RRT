@@ -5,6 +5,12 @@ batch_size = 16
 sequence_length = 9
 max_updates = 4
 stop = 0
+eps_s0 = "auto"
+eps_a = "auto"
+eps_b = "auto"
+eps_c = "auto"
+eps_u = "auto"
+eps_v = "auto"
 learning_rate = 0.01
 timeout_penalty = 1.0
 feedback = "none"
@@ -15,7 +21,7 @@ output = "output/rrt.pt"
 
 [online]
 width = 256
-lanes = 8
+lanes = 32
 block_size = 64
 max_updates = 4
 restart_probability = 0.015625

@@ -6,26 +6,27 @@ Reinforced Random Transition
 
 ### Online training on English Wikipedia
 
-From the repository root, train on the first 10,000 bytes streamed from
-the English Wikipedia article dump:
+From the repository root, start a fresh online run on the Apple GPU.
+The default model has 256 state bytes per lane and 32 lanes:
 
 ```sh
 set -o pipefail
 uv run rrt data --corpus wikipedia --language en --no-cache |
-  uv run rrt online --input - --max-bytes 10000 --block-size 128 \
-    --output output/wikipedia-en-online.pt
+  uv run rrt online --input - --device mps --output output/wikipedia-en-256x32.pt
 ```
 
 The schedules in [`rrt.toml`](rrt.toml) raise the per-lane matrix cap from
 4 to 8 to 16 and lower the reboot probability from `0.125` to `0.0625`
-to `0.015625` after 1,000 and 5,000 scored bytes. Omit `--max-bytes` to
-train through EOF; archive checksum verification requires consuming the
-full stream. See [Online training](docs/training.md) for the estimator
-and schedule tuning.
+to `0.015625` after 1,000 and 5,000 scored bytes. The command trains
+through EOF. For a shorter run, add `--max-bytes 10000` to `rrt online`.
+Archive checksum verification requires consuming the full stream.
+See [Online training](docs/training.md) for the estimator and schedule tuning.
 
-Online training logs every 10 scored bytes and saves a resumable snapshot
-every 1,000 by default, as well as on Ctrl-C. To continue, replay the same
-input and pass `--resume output/wikipedia-en-online.resume.pt`. See
+Online training logs every 10 scored bytes and saves a resumable checkpoint
+to `--output` every 1,000 scored bytes by default, on completion, and on
+Ctrl-C. To continue, replay the same input, pass
+`--resume output/wikipedia-en-256x32.pt`, and choose a new `--output` path.
+The starting checkpoint is read-only. See
 [resuming online training](docs/training.md#resume-online-training) for
 the full command.
 

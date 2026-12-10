@@ -18,6 +18,35 @@ def _pin(model: RRT, name: str, values: Sequence[int] | Sequence[Sequence[int]])
 
 
 class TestTraining(unittest.TestCase):
+    def test_s11_initialization_applies_each_epsilon_to_template_bits(self) -> None:
+        epsilons = {"S0": 0.01, "A": 0.02, "b": 0.03, "c": 0.04, "u": 0.005, "v": 0.05}
+        model = RRT(
+            3, eps_s0=epsilons["S0"], eps_a=epsilons["A"], eps_b=epsilons["b"],
+            eps_c=epsilons["c"], eps_u=epsilons["u"], eps_v=epsilons["v"],
+        )
+        template = {
+            "S0": [0, 0, 0],
+            "A": [[0, 0, 1], [0, 1, 0], [0, 0, 0]],
+            "b": [0, 0, 1],
+            "c": [0, 0, 0],
+            "u": [0, 0, 1],
+            "v": [1, 0, 0],
+        }
+        for name, values in template.items():
+            bits = (torch.tensor(values)[..., None] & model.bit_weights) != 0
+            epsilon = epsilons[name]
+            torch.testing.assert_close(
+                model.logits[name].sigmoid(), torch.where(bits, 1 - epsilon, epsilon)
+            )
+
+    def test_s11_auto_noise_scales_with_width(self) -> None:
+        model = RRT(32)
+        self.assertAlmostEqual(model.logits["A"][-1, 0, 0].sigmoid().item(), 1 / (8 * 32**2))
+        self.assertAlmostEqual(model.logits["v"][0, 0].sigmoid().item(), 1 - 0.1 / (8 * 32))
+        self.assertAlmostEqual(model.logits["u"][0, 0].sigmoid().item(), 0.01 / (8 * 32))
+        with self.assertRaisesRegex(ValueError, "eps-a"):
+            RRT(32, eps_a=0)
+
     def test_s10_matrix_row_tiles_use_the_same_pre_update_state(self) -> None:
         model = RRT(3)
         _pin(model, "S0", [250, 0, 0])
