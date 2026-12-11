@@ -34,8 +34,8 @@ trains on all complete windows, including a partial final batch. Flags
 override `RRT_*` environment variables, then `rrt.toml`,
 then packaged defaults. A missing corpus is prompted for only in a
 terminal unless prompting is disabled; non-interactive invocations use
-the demo instead. A successful run saves the state dict, width, and
-stop byte to a new checkpoint path and writes per-update TensorBoard
+the demo instead. A successful run saves the state dict, width, stop byte,
+and history depth to a new checkpoint path and writes per-update TensorBoard
 scalars in a new run directory, including mean sequence return and mean
 reward per emitted byte when a prediction exists. `rrt monitor` serves
 the shared log root on loopback.
@@ -96,3 +96,13 @@ probabilities for `S0`, `A`, `b`, `c`, `u`, and `v`. Values must be in
 matrix template keeps identity data registers, copies the input-clock
 byte to the readout when a separate register exists, and clears the
 clock. Resume uses the saved logits.
+
+**S12 — History mode.** With `--history-depth H`, the copy path and `STOP=0`
+clock are fixed. A nonzero input gets one update if the cap allows it,
+shifting the previous copy byte into a buffer of `H` lags. Zero input
+stops immediately without shifting. Only the `H` extra readout
+coefficients are sampled, with zero-bit probabilities set by
+`--eps-history` at initialization. The mode requires width at least
+`H+2` and no reward feedback. The readout receives credit from its own
+prediction only. Checkpoints restore the mode and its narrower logit
+tensor; older checkpoints use dense mode.

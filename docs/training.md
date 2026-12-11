@@ -200,6 +200,30 @@ nonzero `STOP`, the template preserves the designated value in the clock
 and injects into a separate data byte when available. Resuming a run
 restores its learned logits.
 
+### Train a sparse history readout
+
+Use `--history-depth 4 --eps-history 0.02` to test history without
+changing the copy path or stopping clock. One update copies a nonzero
+input into the readout byte and shifts the old bytes into four lag
+registers. Zero input meets `STOP` before the shift. If the cap is zero
+and the input is nonzero, the lane times out as usual. The `matrix_draws`
+metric counts the equivalent shift updates in this mode.
+
+The emitted byte is the copied byte plus a sampled linear combination
+of the lag bytes, modulo 256. The copy coefficient stays one; only the
+lag coefficients have trainable logits. Each lag bit starts at a 2%
+chance of being set, giving useful trials without perturbing the dense
+matrix. There is no reward feedback in this mode, so each sampled
+readout can affect only the current reward. Credit uses the current
+Bernoulli score, not scores from earlier predictions.
+
+For a learning-rate comparison, train fresh runs on the same input
+with `--learning-rate 0.003` and `--learning-rate 0.01`, using separate
+output files. Evaluate both, the frozen initializer, and a previous-byte
+predictor on the same held-out bytes. Report lane reward and ensemble
+Hamming error separately: the ensemble can keep voting for the copy
+byte even when the learned lane distribution changes.
+
 ### Resume online training
 
 The online trainer writes one resumable checkpoint at `--output`. It

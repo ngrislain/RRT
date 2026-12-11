@@ -61,14 +61,14 @@ class TestCli(unittest.TestCase):
             self.assertEqual(saved["stop"], saved["settings"]["stop"])
 
             # Earlier resume checkpoints lacked the model metadata at the top level.
-            del saved["width"], saved["stop"]
+            del saved["width"], saved["stop"], saved["settings"]["history_depth"]
             torch.save(saved, start)
             starting_bytes = start.read_bytes()
             for output, limit, scored in (("prefix.pt", "0", 12), ("short.pt", "9", 8)):
                 with self.subTest(output=output):
                     result = _rrt(
                         root, "online", "--resume", start.name, "--backend", "eager",
-                        "--output", output, "--max-bytes", limit,
+                        "--output", output, "--max-bytes", limit, RRT_HISTORY_DEPTH="1",
                     )
                     self.assertEqual(result.stdout.strip(), output)
                     self.assertIn(f"Scored {scored} next bytes", result.stderr)
@@ -90,6 +90,23 @@ class TestCli(unittest.TestCase):
                 self.assertEqual(main(), 2)
             self.assertIn("already exists; choose a new --output path", err.getvalue())
             self.assertEqual(start.read_bytes(), starting_bytes)
+
+    def test_s12_history_checkpoint_resumes_the_same_model(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "corpus.txt").write_bytes(b"some byte history")
+            options = (
+                "online", "--input", "corpus.txt", "--backend", "eager", "--device", "cpu",
+                "--width", "6", "--lanes", "4", "--block-size", "4",
+                "--history-depth", "3", "--eps-history", "0.1",
+            )
+            _rrt(root, *options, "--output", "whole.pt")
+            _rrt(root, *options, "--max-bytes", "6", "--output", "prefix.pt")
+            _rrt(root, "online", "--backend", "eager", "--resume", "prefix.pt", "--output", "continued.pt")
+            whole = torch.load(root / "whole.pt", weights_only=True)
+            continued = torch.load(root / "continued.pt", weights_only=True)
+            self.assertEqual(continued["settings"]["history_depth"], 3)
+            torch.testing.assert_close(continued["model"]["logits.v"], whole["model"]["logits.v"])
 
     def test_s8_online_stream_uses_both_schedules_and_scores_the_final_byte(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

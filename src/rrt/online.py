@@ -130,6 +130,8 @@ class OnlineTrainer:
             raise ValueError("discount must be in [0, 1] and baseline decay in [0, 1)")
         if not math.isfinite(timeout_penalty) or timeout_penalty <= 0:
             raise ValueError("timeout penalty must be finite and positive")
+        if model.history_depth and feedback:
+            raise ValueError("history mode requires no reward feedback")
         self.model = model
         self.optimizer = optimizer
         self.lanes = lanes
@@ -149,11 +151,12 @@ class OnlineTrainer:
         self._corrections = {name: torch.zeros_like(p) for name, p in self._probabilities.items()}
         self._gradients = {name: torch.zeros_like(p) for name, p in self._probabilities.items()}
         # Bound matrix draw and reduction scratch space without changing the state width.
-        bytes_per_row = lanes * model.width * 8 * self._probabilities["A"].element_size()
+        bytes_per_row = lanes * model.width * 8 * model.logits["v"].element_size()
         rows = max(1, (128 * 2**20) // bytes_per_row)
         self._tiles = tuple(slice(start, start + rows) for start in range(0, model.width, rows))
         self._tile_kernel = (
-            torch.compile(self._apply_tile, fullgraph=True) if compiled else self._apply_tile
+            torch.compile(self._apply_tile, fullgraph=True)
+            if compiled and not model.history_depth else self._apply_tile
         )
         self._credit = torch.compile(_credit, fullgraph=True) if compiled else _credit
         self._state = torch.zeros((lanes, model.width), dtype=torch.int32, device=self._device)
@@ -189,15 +192,19 @@ class OnlineTrainer:
             self._weight = torch.where(reset, 1.0, self._weight)
             for trace in self._traces.values():
                 trace.mul_(_broadcast(~reset, trace))
+        if self.model.history_depth:
+            # The readout cannot affect the shift state or a later reward.
+            self._traces["v"].zero_()
         baseline = self._weight * self._baseline
+        draw = partial(self._draw, baseline)
         if reboots:
-            fresh = self._draw(baseline, "S0", reset)
+            fresh = self.model._initial_state(reset, draw)
             self._state = torch.where(reset[:, None], fresh, self._state)
             self._feedback_byte = torch.where(reset, 0, self._feedback_byte)
         if bool(self._alive.any()):
             rollout = self.model._rollout_byte(
                 self._state, byte, self._feedback_byte, self._alive,
-                partial(self._draw, baseline), partial(self._update_matrix, baseline),
+                draw, partial(self._update_matrix, baseline),
                 max_updates=cap,
             )
         else:

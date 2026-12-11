@@ -56,6 +56,8 @@ _MODEL_OPTIONS = (
     ("eps_c", _epsilon, "Initial bit flip probability for c; auto is 0.1/(8*width)"),
     ("eps_u", _epsilon, "Initial bit flip probability for u; auto is 0.01/(8*width)"),
     ("eps_v", _epsilon, "Initial bit flip probability for v; auto is 0.1/(8*width)"),
+    ("history_depth", int, "Use a fixed copy/STOP path and learn this many lag coefficients; 0 is dense"),
+    ("eps_history", float, "Initial probability for each exploratory history coefficient bit"),
     ("learning_rate", float, "Adam learning rate"),
     ("timeout_penalty", float, "Extra cost of timing out beyond the missed-byte cost"),
     ("feedback", str, "Reward source: none or hamming"),
@@ -88,6 +90,7 @@ _ONLINE_OPTIONS = (
 _RESUME_SETTINGS = (
     "width", "stop", "learning_rate", "timeout_penalty", "feedback", "seed", "lanes",
     "block_size", "max_updates", "restart_probability", "discount", "baseline_decay",
+    "history_depth", "eps_history",
 )
 _LOG_DIR = ("log_dir", Path, "TensorBoard directory containing all runs")
 _MONITOR_OPTIONS = (_LOG_DIR, ("port", int, "Local TensorBoard port"))
@@ -273,7 +276,10 @@ def _save(model: RRT, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=destination.parent) as temporary:
         torch.save(
-            {"width": model.width, "stop": model.stop, "model": model.state_dict()},
+            {
+                "width": model.width, "stop": model.stop, "history_depth": model.history_depth,
+                "model": model.state_dict(),
+            },
             temporary,
         )
         temporary.flush()
@@ -336,6 +342,7 @@ def _training_model(
     model = RRT(
         args.width, stop=args.stop, eps_s0=args.eps_s0, eps_a=args.eps_a,
         eps_b=args.eps_b, eps_c=args.eps_c, eps_u=args.eps_u, eps_v=args.eps_v,
+        history_depth=args.history_depth, eps_history=args.eps_history,
     ).to(device)
     execution = "compiled Torch" if args.backend != "eager" else "eager Torch"
     optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
@@ -553,6 +560,7 @@ def _online(args: argparse.Namespace, console: Console, *, colorful: bool) -> No
     destination = _checkpoint_path(args.output)
     saved = load_online_checkpoint(args.resume.expanduser()) if args.resume is not None else None
     if saved is not None:
+        args.history_depth = 0  # Snapshots predating history mode always use the dense model.
         for name, value in saved["settings"].items():
             setattr(args, name, value)
         if args.device not in ("auto", saved["device"]):

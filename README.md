@@ -21,6 +21,8 @@ to `0.015625` after 1,000 and 5,000 scored bytes. The command trains
 through EOF. For a shorter run, add `--max-bytes 10000` to `rrt online`.
 Archive checksum verification requires consuming the full stream.
 See [Online training](docs/training.md) for the estimator and schedule tuning.
+To keep the copy and stopping paths fixed while training four history
+coefficients, add `--history-depth 4 --learning-rate 0.003` to `rrt online`.
 
 Online training logs every 10 scored bytes and saves a resumable checkpoint
 to `--output` every 1,000 scored bytes by default, on completion, and on

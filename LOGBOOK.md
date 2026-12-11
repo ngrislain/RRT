@@ -1,5 +1,90 @@
 # RRT experiment log
 
+## 2026-12-11 — Four-lag initialization and Adam sweep
+
+**Setup.** Keep the existing fixed-copy, four-lag model, width 256,
+32 lanes, block size 64, and the schedules from the run below. Use the
+first 50,001 bytes of its training file for all runs. Train each
+combination of `eps_history` (`0.001`, `0.005`, `0.02`, `0.08`) and
+Adam rate (`0.001`, `0.003`, `0.01`, `0.03`) with seeds 0 and 1, on CPU.
+Score the two disjoint 10,001-byte halves of its held-out file as
+validation and test, with fixed rollout seeds 177 and 197. Evaluate a
+frozen model at each initialization probability as well.
+
+```sh
+uv run --locked python output/wiki-history-sweep-20261211/sweep.py
+```
+
+**Result.** No trained setting beat copying the previous byte. Fifteen
+of sixteen settings produced exactly the copy predictions on both
+splits, in both seeds: **2.8501** validation and **2.8210** test wrong
+bits per byte. `eps_history=0.08` with Adam `0.001` stayed noisier and
+averaged **2.93485** on test. The best test lane reward was
+**5.1781/8** at `eps_history=0.001`, Adam `0.03`, versus **5.1790/8**
+for copying. That setting reduced the expected active history bits per
+readout from **0.0320** to **0.000906**.
+
+A direct check enumerated all 1,020 deterministic readouts with one
+nonzero lag coefficient and selected the best on the training split,
+without reboots. Even that readout (lag 3, coefficient 128) had
+**3.3357** test wrong bits per byte versus **2.8210** for copying.
+This checks one-coefficient corrections, not all four-coefficient
+combinations.
+
+**Conclusion.** On this split, the hyperparameters control how quickly
+lanes stop perturbing the current byte. The sweep found no improvement
+in the ensemble prediction. All per-seed results are in
+`output/wiki-history-sweep-20261211/results.jsonl`.
+
+## 2026-12-11 — Learning rate with a fixed copy path and sparse history
+
+**Question.** Can REINFORCE improve next-byte prediction when only four
+history coefficients explore, and does Adam at `0.003` or `0.01` work
+better?
+
+**Setup.** Working tree based on `281e4b8`. Read the first 120,003
+extracted bytes of the December 1 English Wikimedia snapshot with
+`rrt data --corpus wikipedia --language en --snapshot 20261201 --no-cache`.
+Use the first 100,001 bytes for both training runs and the next 20,002
+for evaluation. The bounded read does not verify the full archive.
+Local files and logs are in `output/wiki-history-lr-20261211/`.
+
+For each `rate` (`0.003`, `0.01`), from the repository root:
+
+```sh
+root=output/wiki-history-lr-20261211
+uv run --locked rrt online --input "$root/train.txt" --device mps \
+  --width 256 --lanes 32 --block-size 64 --seed 0 --feedback none \
+  --history-depth 4 --eps-history 0.02 --learning-rate "$rate" \
+  --output "$root/lr-$rate.pt"
+```
+
+**Evaluation.** Reset the lanes for each model, use the same evaluation RNG
+seed `177`, matrix cap `16`, and reboot probability `1/64`. Score the held-out
+20,001 targets on CPU without any optimizer updates. The local
+`evaluate.py` in the experiment directory also measures a previous-byte
+predictor. The frozen initializer scores **4.6746/8** per lane and
+**2.8367** ensemble Hamming bits per byte. Copying the previous byte gives
+**2.8356** bits per byte.
+
+**Wikipedia results.** Both runs reached 100,000 scored bytes. Adam
+`0.003` (`run-z_9l3cvy`) scored **5.1137/8** per lane on the held-out
+slice; `0.01` (`run-fq48wx13`) scored **5.1559/8**. Both ensembles had
+**2.8356** Hamming bits per byte, exactly matching the previous-byte
+baseline on this slice. Expected active history bits per readout fell
+from **0.640** at initialization to **0.0530** at `0.003` and **0.0086**
+at `0.01`. Lane coverage was 100% for all evaluations. The higher rate
+moved toward the copy predictor faster; neither rate demonstrated
+better ensemble prediction than copying.
+
+**Sanity check.** On 20,001 targets from the modular recurrence
+`x[t+1] = (x[t] + x[t-1]) % 256` seeded with `1, 1`, the one-lag
+model (width 3, 32 lanes, block size 64, cap 1, reboot `1/64`, seed 0,
+Adam `0.01`) raised mean reward from **4.10** in the first 2,000 targets
+to **6.58** in the last 2,000. The low bit of its lag coefficient
+rose from probability **0.02** to **0.71**. The synthetic stream is a
+check that the estimator can find a lag rule the model can represent.
+
 ## 2026-12-08 — Torch-only online memory and throughput
 
 Repeat the width-1,024, eight-lane Metal trial below with `compiled=True`
