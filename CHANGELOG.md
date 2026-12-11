@@ -15,8 +15,8 @@
   The default is 32 lanes with a 256-byte state per lane.
 - Online training saves resumable checkpoints periodically and on Ctrl-C,
   controlled by `[online].checkpoint_every`.
-- Optional `--history-depth` uses a fixed copy and stopping path while
-  training a few exploratory readout coefficients on recent bytes.
+- Online training can log validation and test loss on separate byte files,
+  alongside prediction coverage and the previous-byte baseline.
 
 ### Changed
 

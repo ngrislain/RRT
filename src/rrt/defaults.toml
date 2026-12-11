@@ -11,8 +11,6 @@ eps_b = "auto"
 eps_c = "auto"
 eps_u = "auto"
 eps_v = "auto"
-history_depth = 0
-eps_history = 0.02
 learning_rate = 0.01
 timeout_penalty = 1.0
 feedback = "none"
@@ -32,6 +30,8 @@ baseline_decay = 0.95
 max_bytes = 0
 log_every = 10
 checkpoint_every = 1000
+eval_every = 10000
+eval_targets = 1024
 output = "output/rrt-online.pt"
 
 [monitor]

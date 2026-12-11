@@ -18,49 +18,18 @@ def _pin(model: RRT, name: str, values: Sequence[int] | Sequence[Sequence[int]])
 
 
 class TestTraining(unittest.TestCase):
-    def test_s12_history_shift_keeps_copy_path_and_stop_stable(self) -> None:
-        model = RRT(5, history_depth=2)
-        self.assertEqual(list(model.logits), ["v"])
-        torch.testing.assert_close(model.logits["v"].sigmoid(), torch.full((2, 8), 0.02))
-        _pin(model, "v", [1, 2])
+    def test_s12_heldout_abstentions_are_charged_and_training_lane_is_untouched(self) -> None:
+        model = RRT(1)
+        for name, value in (("S0", 1), ("b", 0), ("c", 0), ("u", 1), ("v", 1)):
+            _pin(model, name, [value])
         trainer = OnlineTrainer(
             model, torch.optim.SGD(model.parameters(), lr=0.01),
-            generator=torch.Generator().manual_seed(1), lanes=2, block_size=8,
-            max_updates=parse_schedule("0:1,4:0", int),
-            restart_probability=parse_schedule("0.00001", float),
+            generator=torch.Generator().manual_seed(1), lanes=1, block_size=1,
+            max_updates=parse_schedule("0", int), restart_probability=parse_schedule("1", float),
         )
-        for byte, expected, draws in ((90, 90, 2), (150, 240, 2), (90, 164, 2), (0, 164, 0)):
-            self.assertEqual(trainer.predict(byte), expected)
-            report = trainer.score(expected)
-            self.assertEqual((report.mean_reward, report.stopped, report.matrix_draws), (8, 2, draws))
-        self.assertIsNone(trainer.predict(1))
-        self.assertEqual(trainer.score(0).timeouts, 2)
-
-    def test_s12_readout_score_does_not_receive_later_rewards(self) -> None:
-        model = RRT(3, history_depth=1)
-        _pin(model, "v", [0])
-        model.logits["v"][0, 0] = 0
-        trainer = OnlineTrainer(
-            model, torch.optim.SGD(model.parameters(), lr=0.1),
-            generator=torch.Generator().manual_seed(4), lanes=1, block_size=2,
-            max_updates=parse_schedule("1", int), restart_probability=parse_schedule("0.00001", float),
-            baseline_decay=0,
-        )
-        self.assertEqual(trainer.predict(1), 1)
-        self.assertEqual(trainer.score(254).mean_reward, 0)
-        prediction = trainer.predict(254)
-        assert prediction is not None
-        report = trainer.score(255)
-        direction = report.mean_reward * (prediction - 254 - 0.5) / 2
-        self.assertAlmostEqual(model.logits["v"][0, 0].item(), 0.1 * direction, places=6)
-
-    def test_s12_fixed_windows_predict_with_independent_history(self) -> None:
-        model = RRT(3, history_depth=1)
-        _pin(model, "v", [1])
-        data = torch.tensor([[3, 7, 10], [11, 17, 28]], dtype=torch.uint8)
-        estimate = model.estimate(data, max_updates=1, generator=torch.Generator().manual_seed(8))
-        self.assertEqual((estimate.predictions, estimate.matrix_draws, estimate.timeouts), (4, 4, 0))
-        self.assertEqual(estimate.loss, ((3 ^ 7).bit_count() + (11 ^ 17).bit_count()) / 2)
+        result = trainer.evaluate(b"\x00\x00\xff", seed=7)
+        self.assertEqual((result.loss, result.coverage, result.copy_loss, result.targets), (8, 0, 4, 2))
+        self.assertEqual(trainer.state_dict()["scored"], 0)
 
     def test_s11_initialization_applies_each_epsilon_to_template_bits(self) -> None:
         epsilons = {"S0": 0.01, "A": 0.02, "b": 0.03, "c": 0.04, "u": 0.005, "v": 0.05}

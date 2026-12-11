@@ -42,7 +42,6 @@ class RRT(nn.Module):
         eps_s0: float | None = None, eps_a: float | None = None,
         eps_b: float | None = None, eps_c: float | None = None,
         eps_u: float | None = None, eps_v: float | None = None,
-        history_depth: int = 0, eps_history: float = 0.02,
     ) -> None:
         super().__init__()
         # For unsigned-byte products, this keeps a full dot product in int32.
@@ -50,25 +49,12 @@ class RRT(nn.Module):
             raise ValueError("width must be between 1 and 32768")
         if not 0 <= stop <= 255:
             raise ValueError("stop must be a byte (0–255)")
-        if history_depth < 0 or (history_depth and history_depth + 2 > width):
-            raise ValueError("history depth must be zero or leave room for a copy byte and clock")
-        if history_depth and stop != 0:
-            raise ValueError("history mode requires STOP=0")
-        if not 0 < eps_history <= 0.5:
-            raise ValueError("eps-history must be in (0, 0.5]")
         self.width = width
         self.stop = stop
-        self.history_depth = history_depth
         self.register_buffer("bit_weights", 1 << torch.arange(8, dtype=torch.int32))
         self.register_buffer(
             "bit_counts", torch.tensor([byte.bit_count() for byte in range(256)], dtype=torch.int32)
         )
-        if history_depth:
-            bias = math.log(eps_history) - math.log1p(-eps_history)
-            self.logits = nn.ParameterDict({
-                "v": nn.Parameter(torch.full((history_depth, 8), bias), requires_grad=False),
-            })
-            return
 
         epsilons = {"S0": eps_s0, "A": eps_a, "b": eps_b, "c": eps_c, "u": eps_u, "v": eps_v}
         vector_epsilon = 0.1 / (8 * width)
@@ -139,8 +125,6 @@ class RRT(nn.Module):
             raise ValueError("max_updates must be nonnegative and timeout_penalty positive")
         if backend not in ("torch", "triton"):
             raise ValueError(f"unknown backend: {backend}")
-        if self.history_depth and (feedback or backend != "torch"):
-            raise ValueError("history mode requires the Torch backend and no reward feedback")
         if backend == "triton" and sequences.device.type != "cuda":
             raise ValueError("the Triton backend requires a CUDA device")
         if backend == "triton" and self.width > 1024:
@@ -162,7 +146,7 @@ class RRT(nn.Module):
         def draw(name: str, mask: Tensor) -> Tensor:
             return self._draw(probabilities[name], scores[name], mask, generator)
 
-        state = self._initial_state(alive, draw)
+        state = draw("S0", alive)
 
         def update(
             state: Tensor, active: Tensor, stop_row: Tensor, seed: int
@@ -174,8 +158,6 @@ class RRT(nn.Module):
         for step in range(length - 1):
             if not bool(alive.any()):
                 break
-            if self.history_depth:
-                scores["v"].zero_()
             rollout = self._rollout_byte(
                 state, sequences[:, step].to(torch.int32), reward, alive, draw, update,
                 max_updates=max_updates, matrix_seed=matrix_seed + step * max_updates,
@@ -204,32 +186,6 @@ class RRT(nn.Module):
             matrix_draws=int(matrix_draws.item()),
         )
 
-    def _initial_state(self, lanes: Tensor, draw: Callable[[str, Tensor], Tensor]) -> Tensor:
-        if self.history_depth:
-            return torch.zeros((lanes.numel(), self.width), device=lanes.device, dtype=torch.int32)
-        return draw("S0", lanes)
-
-    def _rollout_history(
-        self, state: Tensor, input_byte: int | Tensor, alive: Tensor,
-        draw: Callable[[str, Tensor], Tensor], max_updates: int,
-    ) -> _Rollout:
-        # The injected clock is exactly the input. One shift update clears it,
-        # so the deterministic part need not sample or multiply a dense matrix.
-        needs_update = alive & (input_byte != 0)
-        shifted = needs_update & (max_updates > 0)
-        if max_updates:
-            depth = self.history_depth
-            updated = state.clone()
-            updated[:, 0] = torch.where(shifted, input_byte, state[:, 0])
-            updated[:, 1:depth + 1] = torch.where(
-                shifted[:, None], state[:, :depth], state[:, 1:depth + 1]
-            )
-            state = updated
-        timed_out = needs_update & ~shifted
-        row = draw("v", alive & ~timed_out)
-        output = (state[:, 0] + _row_times_state(row, state[:, 1:self.history_depth + 1])) & 255
-        return _Rollout(state, output, timed_out, shifted.sum())
-
     def _rollout_byte(
         self,
         state: Tensor,
@@ -242,8 +198,6 @@ class RRT(nn.Module):
         max_updates: int,
         matrix_seed: int = 0,
     ) -> _Rollout:
-        if self.history_depth:
-            return self._rollout_history(state, input_byte, alive, draw, max_updates)
         b, c, u, v = (draw(name, alive) for name in "bcuv")
         if isinstance(input_byte, Tensor):
             input_byte = input_byte[:, None]
@@ -273,7 +227,10 @@ class RRT(nn.Module):
     def _sample(self, p: Tensor, uniforms: Tensor, active: Tensor) -> tuple[Tensor, Tensor]:
         bits = uniforms < p
         mask = active.reshape((-1,) + (1,) * p.ndim)
-        return (bits * self.bit_weights).sum(dim=-1, dtype=torch.int32), (bits.to(p.dtype) - p) * mask
+        return self._pack_bytes(bits), (bits.to(p.dtype) - p) * mask
+
+    def _pack_bytes(self, bits: Tensor) -> Tensor:
+        return (bits * self.bit_weights).sum(dim=-1, dtype=torch.int32)
 
     def forward(
         self,

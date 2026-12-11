@@ -66,6 +66,16 @@ class OnlineReport:
 
 
 @dataclass(frozen=True)
+class OnlineEvaluation:
+    """Held-out ensemble loss, coverage, and previous-byte baseline."""
+
+    loss: float
+    coverage: float
+    copy_loss: float
+    targets: int
+
+
+@dataclass(frozen=True)
 class _Pending:
     output: Tensor
     timed_out: Tensor
@@ -102,12 +112,12 @@ def _credit(gradient: Tensor, trace: Tensor, correction: Tensor, earned: Tensor)
 
 
 class OnlineTrainer:
-    """Maintain independent lanes, updating shared logits after a block of targets."""
+    """Maintain independent lanes. Without an optimizer, score with frozen logits."""
 
     def __init__(
         self,
         model: RRT,
-        optimizer: torch.optim.Optimizer,
+        optimizer: torch.optim.Optimizer | None,
         *,
         generator: torch.Generator,
         lanes: int,
@@ -130,8 +140,6 @@ class OnlineTrainer:
             raise ValueError("discount must be in [0, 1] and baseline decay in [0, 1)")
         if not math.isfinite(timeout_penalty) or timeout_penalty <= 0:
             raise ValueError("timeout penalty must be finite and positive")
-        if model.history_depth and feedback:
-            raise ValueError("history mode requires no reward feedback")
         self.model = model
         self.optimizer = optimizer
         self.lanes = lanes
@@ -142,23 +150,26 @@ class OnlineTrainer:
         self.baseline_decay = baseline_decay
         self.timeout_penalty = timeout_penalty
         self.feedback = feedback
+        self._compiled = compiled
         self._generator = generator
         self._device = model.bit_weights.device
         self._probabilities = {name: p.detach().sigmoid() for name, p in model.logits.items()}
         self._traces = {
             name: p.new_zeros((lanes, *p.shape)) for name, p in self._probabilities.items()
+            if optimizer is not None
         }
-        self._corrections = {name: torch.zeros_like(p) for name, p in self._probabilities.items()}
-        self._gradients = {name: torch.zeros_like(p) for name, p in self._probabilities.items()}
+        self._corrections = {name: torch.zeros_like(self._probabilities[name]) for name in self._traces}
+        self._gradients = {name: torch.zeros_like(correction) for name, correction in self._corrections.items()}
         # Bound matrix draw and reduction scratch space without changing the state width.
-        bytes_per_row = lanes * model.width * 8 * model.logits["v"].element_size()
+        bytes_per_row = lanes * model.width * 8 * self._probabilities["A"].element_size()
         rows = max(1, (128 * 2**20) // bytes_per_row)
         self._tiles = tuple(slice(start, start + rows) for start in range(0, model.width, rows))
         self._tile_kernel = (
-            torch.compile(self._apply_tile, fullgraph=True)
-            if compiled and not model.history_depth else self._apply_tile
+            torch.compile(self._apply_tile, fullgraph=True) if compiled else self._apply_tile
         )
-        self._credit = torch.compile(_credit, fullgraph=True) if compiled else _credit
+        self._credit = (
+            torch.compile(_credit, fullgraph=True) if compiled and optimizer is not None else _credit
+        )
         self._state = torch.zeros((lanes, model.width), dtype=torch.int32, device=self._device)
         self._alive = torch.zeros(lanes, dtype=torch.bool, device=self._device)
         self._feedback_byte = torch.zeros(lanes, dtype=torch.int32, device=self._device)
@@ -192,13 +203,10 @@ class OnlineTrainer:
             self._weight = torch.where(reset, 1.0, self._weight)
             for trace in self._traces.values():
                 trace.mul_(_broadcast(~reset, trace))
-        if self.model.history_depth:
-            # The readout cannot affect the shift state or a later reward.
-            self._traces["v"].zero_()
         baseline = self._weight * self._baseline
         draw = partial(self._draw, baseline)
         if reboots:
-            fresh = self.model._initial_state(reset, draw)
+            fresh = draw("S0", reset)
             self._state = torch.where(reset[:, None], fresh, self._state)
             self._feedback_byte = torch.where(reset, 0, self._feedback_byte)
         if bool(self._alive.any()):
@@ -235,27 +243,40 @@ class OnlineTrainer:
         return packed
 
     def _draw(self, baseline: Tensor, name: str, active: Tensor) -> Tensor:
-        p, trace = self._probabilities[name], self._traces[name]
-        uniforms = torch.rand(trace.shape, dtype=p.dtype, device=p.device, generator=self._generator)
-        return self._record_draw(p, uniforms, active, baseline, trace, self._corrections[name])
+        p = self._probabilities[name]
+        uniforms = torch.rand(
+            (self.lanes, *p.shape), dtype=p.dtype, device=p.device, generator=self._generator,
+        )
+        if self.optimizer is None:
+            return self.model._pack_bytes(uniforms < p)
+        return self._record_draw(
+            p, uniforms, active, baseline, self._traces[name], self._corrections[name],
+        )
 
     def _apply_tile(
         self, p: Tensor, uniforms: Tensor, state: Tensor, active: Tensor,
-        baseline: Tensor, trace: Tensor, correction: Tensor,
+        baseline: Tensor, trace: Tensor | None, correction: Tensor | None,
     ) -> Tensor:
-        matrix = self._record_draw(p, uniforms, active, baseline, trace, correction)
+        if trace is None or correction is None:
+            matrix = self.model._pack_bytes(uniforms < p)
+        else:
+            matrix = self._record_draw(p, uniforms, active, baseline, trace, correction)
         return (matrix * state[:, None, :]).sum(dim=-1, dtype=torch.int32) & 255
 
     def _update_matrix(
         self, baseline: Tensor, state: Tensor, active: Tensor, stop_row: Tensor, _seed: int
     ) -> tuple[Tensor, Tensor]:
         updated = torch.empty_like(state)
-        p, trace, correction = self._probabilities["A"], self._traces["A"], self._corrections["A"]
+        p, trace, correction = self._probabilities["A"], self._traces.get("A"), self._corrections.get("A")
         for rows in self._tiles:
-            tile = trace[:, rows]
-            uniforms = torch.rand(tile.shape, dtype=p.dtype, device=p.device, generator=self._generator)
+            tile = p[rows]
+            uniforms = torch.rand(
+                (self.lanes, *tile.shape), dtype=p.dtype, device=p.device, generator=self._generator,
+            )
             updated[:, rows] = self._tile_kernel(
-                p[rows], uniforms, state, active, baseline, tile, correction[rows]
+                tile, uniforms, state, active, baseline,
+                trace[:, rows] if trace is not None else None,
+                correction[rows] if correction is not None else None,
             )
         state = torch.where(active[:, None], updated, state)
         return state, active & (_row_times_state(stop_row, state) != self.model.stop)
@@ -284,10 +305,11 @@ class OnlineTrainer:
         if self.feedback:
             self._feedback_byte = matched
         self._scored += 1
-        self._block_ticks += 1
         self._pending = None
-        if self._block_ticks == self.block_size:
-            self._update_parameters()
+        if self.optimizer is not None:
+            self._block_ticks += 1
+            if self._block_ticks == self.block_size:
+                self._update_parameters()
         mean_reward, hamming_sum = torch.stack(
             (reward.mean(), (distance * self._alive).sum())
         ).tolist()
@@ -305,6 +327,30 @@ class OnlineTrainer:
             max_updates=pending.cap,
             restart_probability=pending.restart_probability,
         )
+
+    @torch.no_grad()
+    def evaluate(self, data: bytes, *, seed: int) -> OnlineEvaluation:
+        """Score a held-out byte stream with fresh lanes and fixed final schedules."""
+        if len(data) < 2:
+            raise ValueError("evaluation requires at least two bytes")
+        evaluator = OnlineTrainer(
+            self.model, None,
+            generator=torch.Generator(device=self._device).manual_seed(seed),
+            lanes=self.lanes, block_size=self.block_size,
+            max_updates=Schedule(((0, self.max_updates.points[-1][1]),)),
+            restart_probability=Schedule(((0, self.restart_probability.points[-1][1]),)),
+            feedback=self.feedback, compiled=self._compiled,
+        )
+        errors = copy_errors = emitted = 0
+        for index in range(len(data) - 1):
+            observed, target = data[index], data[index + 1]
+            evaluator.predict(observed)
+            hamming = evaluator.score(target).ensemble_hamming
+            errors += hamming if hamming is not None else 8
+            emitted += hamming is not None
+            copy_errors += (observed ^ target).bit_count()
+        targets = len(data) - 1
+        return OnlineEvaluation(errors / targets, emitted / targets, copy_errors / targets, targets)
 
     def state_dict(self) -> OnlineState:
         """Capture a resumable state between predictions, including partial-block credit."""
@@ -341,6 +387,7 @@ class OnlineTrainer:
         self._closed = True
 
     def _update_parameters(self) -> None:
+        assert self.optimizer is not None
         for gradient in self._gradients.values():
             gradient.mul_(-1 / (self.lanes * self._block_ticks))
         _apply_scores(self.model, self.optimizer, self._gradients)

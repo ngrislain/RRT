@@ -200,29 +200,37 @@ nonzero `STOP`, the template preserves the designated value in the clock
 and injects into a separate data byte when available. Resuming a run
 restores its learned logits.
 
-### Train a sparse history readout
+### Track validation and test loss
 
-Use `--history-depth 4 --eps-history 0.02` to test history without
-changing the copy path or stopping clock. One update copies a nonzero
-input into the readout byte and shifts the old bytes into four lag
-registers. Zero input meets `STOP` before the shift. If the cap is zero
-and the input is nonzero, the lane times out as usual. The `matrix_draws`
-metric counts the equivalent shift updates in this mode.
+Pass disjoint byte files for either or both splits:
 
-The emitted byte is the copied byte plus a sampled linear combination
-of the lag bytes, modulo 256. The copy coefficient stays one; only the
-lag coefficients have trainable logits. Each lag bit starts at a 2%
-chance of being set, giving useful trials without perturbing the dense
-matrix. There is no reward feedback in this mode, so each sampled
-readout can affect only the current reward. Credit uses the current
-Bernoulli score, not scores from earlier predictions.
+```sh
+uv run rrt online --input train.txt \
+  --validation-file validation.txt --test-file test.txt \
+  --eval-every 10000 --eval-targets 1024 --output output/run.pt
+```
 
-For a learning-rate comparison, train fresh runs on the same input
-with `--learning-rate 0.003` and `--learning-rate 0.01`, using separate
-output files. Evaluate both, the frozen initializer, and a previous-byte
-predictor on the same held-out bytes. Report lane reward and ensemble
-Hamming error separately: the ensemble can keep voting for the copy
-byte even when the learned lane distribution changes.
+These options also work with `--input -`. Prepare the splits before the
+run: their contents must be excluded from the training file or stream.
+The CLI does not split a corpus automatically.
+
+Evaluation runs at startup (or the resumed checkpoint position), every
+`--eval-every` scored training bytes, and at normal completion. Use `0`
+for startup and completion only. Each pass reads at most `--eval-targets`
+next-byte targets per file, from a fixed prefix, with fresh lanes and
+the same seed and final matrix-cap and reboot settings. Evaluation
+does not update the model, consume training RNG, or advance the training
+input.
+
+TensorBoard reports `validation/loss` and `test/loss` as mean ensemble
+Hamming errors **per target byte**, with eight errors charged when no
+lane emits. Each split also reports `coverage` (the fraction of targets
+with a prediction) and `copy_loss` (predict the next byte by copying
+the current input). Use validation to tune runs; leave `--test-file`
+unset until you're ready to score a final model if you want a blind test.
+To score a checkpoint without consuming more training bytes, resume it
+into a new output path with `--max-bytes` equal to its saved number of
+consumed bytes.
 
 ### Resume online training
 

@@ -34,8 +34,8 @@ trains on all complete windows, including a partial final batch. Flags
 override `RRT_*` environment variables, then `rrt.toml`,
 then packaged defaults. A missing corpus is prompted for only in a
 terminal unless prompting is disabled; non-interactive invocations use
-the demo instead. A successful run saves the state dict, width, stop byte,
-and history depth to a new checkpoint path and writes per-update TensorBoard
+the demo instead. A successful run saves the state dict, width, and
+stop byte to a new checkpoint path and writes per-update TensorBoard
 scalars in a new run directory, including mean sequence return and mean
 reward per emitted byte when a prediction exists. `rrt monitor` serves
 the shared log root on loopback.
@@ -75,9 +75,9 @@ bytes by default.
 its only checkpoint. It saves every `--checkpoint-every`
 scored bytes (default 1,000) and at the last scored boundary on completion
 or Ctrl-C. Writes atomically preserve the previous snapshot until complete.
-`--resume` reads a checkpoint, including legacy `*.resume.pt` files, without
-modifying it. It restores logits, Adam, generator, lanes, partial-block
-credit, schedules, and the input cursor on the original device type.
+`--resume` reads a dense-model checkpoint, including legacy `*.resume.pt`
+files, without modifying it. It restores logits, Adam, generator, lanes,
+partial-block credit, schedules, and the input cursor on the original device type.
 Stopping at a partial block leaves its credit pending in the checkpoint.
 Stdin resumes by replaying from the beginning and skipping the already
 processed bytes.
@@ -97,12 +97,11 @@ matrix template keeps identity data registers, copies the input-clock
 byte to the readout when a separate register exists, and clears the
 clock. Resume uses the saved logits.
 
-**S12 — History mode.** With `--history-depth H`, the copy path and `STOP=0`
-clock are fixed. A nonzero input gets one update if the cap allows it,
-shifting the previous copy byte into a buffer of `H` lags. Zero input
-stops immediately without shifting. Only the `H` extra readout
-coefficients are sampled, with zero-bit probabilities set by
-`--eps-history` at initialization. The mode requires width at least
-`H+2` and no reward feedback. The readout receives credit from its own
-prediction only. Checkpoints restore the mode and its narrower logit
-tensor; older checkpoints use dense mode.
+**S12 — Held-out online evaluation.** `--validation-file` and
+`--test-file` optionally provide separate, untrained byte sequences.
+Each pass uses at most `--eval-targets` targets per split, frozen logits,
+fresh lanes and a fixed independent generator, with the run's final cap
+and reboot probability. Evaluate on entry, at configured scored-byte
+intervals, and on normal completion, without modifying the training
+state. Log mean ensemble Hamming loss (eight errors for abstention),
+coverage, and the previous-byte loss.

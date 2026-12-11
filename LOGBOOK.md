@@ -2,25 +2,21 @@
 
 ## 2026-12-11 — Four-lag initialization and Adam sweep
 
-**Setup.** Keep the existing fixed-copy, four-lag model, width 256,
-32 lanes, block size 64, and the schedules from the run below. Use the
-first 50,001 bytes of its training file for all runs. Train each
-combination of `eps_history` (`0.001`, `0.005`, `0.02`, `0.08`) and
+**Setup.** This experiment used the retired four-lag readout (`b49e9af`),
+with width 256, 32 lanes, block size 64, and the schedules from the run
+below. Use the first 50,001 bytes of its training file for all runs. Train each
+combination of initial bit probability (`0.001`, `0.005`, `0.02`, `0.08`) and
 Adam rate (`0.001`, `0.003`, `0.01`, `0.03`) with seeds 0 and 1, on CPU.
 Score the two disjoint 10,001-byte halves of its held-out file as
 validation and test, with fixed rollout seeds 177 and 197. Evaluate a
 frozen model at each initialization probability as well.
 
-```sh
-uv run --locked python output/wiki-history-sweep-20261211/sweep.py
-```
-
 **Result.** No trained setting beat copying the previous byte. Fifteen
 of sixteen settings produced exactly the copy predictions on both
 splits, in both seeds: **2.8501** validation and **2.8210** test wrong
-bits per byte. `eps_history=0.08` with Adam `0.001` stayed noisier and
+bits per byte. Initial probability `0.08` with Adam `0.001` stayed noisier and
 averaged **2.93485** on test. The best test lane reward was
-**5.1781/8** at `eps_history=0.001`, Adam `0.03`, versus **5.1790/8**
+**5.1781/8** at initial probability `0.001`, Adam `0.03`, versus **5.1790/8**
 for copying. That setting reduced the expected active history bits per
 readout from **0.0320** to **0.000906**.
 
@@ -33,8 +29,8 @@ combinations.
 
 **Conclusion.** On this split, the hyperparameters control how quickly
 lanes stop perturbing the current byte. The sweep found no improvement
-in the ensemble prediction. All per-seed results are in
-`output/wiki-history-sweep-20261211/results.jsonl`.
+in the ensemble prediction. The original driver and per-seed results
+are in `output/wiki-history-sweep-20261211/`.
 
 ## 2026-12-11 — Learning rate with a fixed copy path and sparse history
 
@@ -49,15 +45,9 @@ Use the first 100,001 bytes for both training runs and the next 20,002
 for evaluation. The bounded read does not verify the full archive.
 Local files and logs are in `output/wiki-history-lr-20261211/`.
 
-For each `rate` (`0.003`, `0.01`), from the repository root:
-
-```sh
-root=output/wiki-history-lr-20261211
-uv run --locked rrt online --input "$root/train.txt" --device mps \
-  --width 256 --lanes 32 --block-size 64 --seed 0 --feedback none \
-  --history-depth 4 --eps-history 0.02 --learning-rate "$rate" \
-  --output "$root/lr-$rate.pt"
-```
+Both runs used the retired four-lag readout on MPS, width 256, 32 lanes,
+block size 64, seed 0, no reward feedback, and a 0.02 initial probability
+per lag bit. Adam rates were `0.003` and `0.01`.
 
 **Evaluation.** Reset the lanes for each model, use the same evaluation RNG
 seed `177`, matrix cap `16`, and reboot probability `1/64`. Score the held-out

@@ -33,8 +33,11 @@ def load_online_checkpoint(path: Path) -> OnlineCheckpoint:
             f"{path} is not a resumable online checkpoint; "
             "use an online --output checkpoint or a legacy .resume.pt file"
         )
+    model = checkpoint["model"]
+    if "logits.A" not in model:
+        raise ValueError(f"{path} does not contain matrix logits; use a dense RRT checkpoint")
     return OnlineCheckpoint(
-        model=checkpoint["model"], optimizer=checkpoint["optimizer"],
+        model=model, optimizer=checkpoint["optimizer"],
         trainer=checkpoint["trainer"], settings=checkpoint["settings"],
         device=checkpoint["device"], source=checkpoint["source"], last_byte=checkpoint["last_byte"],
     )

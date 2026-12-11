@@ -41,6 +41,43 @@ def _rrt(cwd: Path, *args: str, **settings: str) -> subprocess.CompletedProcess[
 
 
 class TestCli(unittest.TestCase):
+    def test_s12_heldout_metrics_do_not_change_online_training(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "train.txt").write_bytes(b"abcdefghij")
+            (root / "val.txt").write_bytes(b"\x01\x03\x07\xff")
+            (root / "test.txt").write_bytes(b"\x00\xff\x00\x00")
+            (root / "rrt.toml").write_text(
+                '[online]\nvalidation_file = "val.txt"\neval_targets = 2\n',
+                encoding="utf-8",
+            )
+            options = (
+                "online", "--input", "train.txt", "--width", "3", "--lanes", "2",
+                "--block-size", "3", "--device", "cpu", "--backend", "eager",
+            )
+            _rrt(
+                root, *options, "--test-file", "test.txt", "--eval-every", "4",
+                "--output", "observed.pt", "--log-dir", "observed",
+            )
+            (run,) = (root / "observed").iterdir()
+            events = event_accumulator.EventAccumulator(str(run)).Reload()
+            for name, copy_loss in (("validation", 1), ("test", 8)):
+                self.assertEqual([e.step for e in events.Scalars(f"{name}/loss")], [0, 4, 8, 9])
+                self.assertEqual([e.value for e in events.Scalars(f"{name}/copy_loss")], [copy_loss] * 4)
+                self.assertEqual(len(events.Scalars(f"{name}/coverage")), 4)
+
+            config = root / "no-eval.toml"
+            config.write_text("[online]\n", encoding="utf-8")
+            _rrt(root, *options, "--config", config.name, "--output", "control.pt")
+            observed = torch.load(root / "observed.pt", weights_only=True)
+            control = torch.load(root / "control.pt", weights_only=True)
+            for name, tensor in control["model"].items():
+                torch.testing.assert_close(observed["model"][name], tensor, rtol=0, atol=0)
+            for name in ("state", "generator"):
+                torch.testing.assert_close(
+                    observed["trainer"][name], control["trainer"][name], rtol=0, atol=0,
+                )
+
     def test_s9_resume_preserves_partial_block_rng_and_stream_position(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -60,20 +97,23 @@ class TestCli(unittest.TestCase):
             self.assertEqual(saved["width"], 3)
             self.assertEqual(saved["stop"], saved["settings"]["stop"])
 
-            # Earlier resume checkpoints lacked the model metadata at the top level.
-            del saved["width"], saved["stop"], saved["settings"]["history_depth"]
+            # Earlier checkpoints lack top-level metadata and may carry retired settings.
+            del saved["width"], saved["stop"]
+            saved["settings"].update(history_depth=0, eps_history=0.02)
             torch.save(saved, start)
             starting_bytes = start.read_bytes()
             for output, limit, scored in (("prefix.pt", "0", 12), ("short.pt", "9", 8)):
                 with self.subTest(output=output):
                     result = _rrt(
                         root, "online", "--resume", start.name, "--backend", "eager",
-                        "--output", output, "--max-bytes", limit, RRT_HISTORY_DEPTH="1",
+                        "--output", output, "--max-bytes", limit,
                     )
                     self.assertEqual(result.stdout.strip(), output)
                     self.assertIn(f"Scored {scored} next bytes", result.stderr)
                     branch = torch.load(root / output, weights_only=True)
                     self.assertEqual(branch["trainer"]["scored"], scored)
+                    self.assertNotIn("history_depth", branch["settings"])
+                    self.assertNotIn("eps_history", branch["settings"])
                     self.assertEqual(start.read_bytes(), starting_bytes)
 
             self.assertEqual(
@@ -91,22 +131,19 @@ class TestCli(unittest.TestCase):
             self.assertIn("already exists; choose a new --output path", err.getvalue())
             self.assertEqual(start.read_bytes(), starting_bytes)
 
-    def test_s12_history_checkpoint_resumes_the_same_model(self) -> None:
+    def test_s9_readout_only_checkpoint_cannot_resume(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "corpus.txt").write_bytes(b"some byte history")
-            options = (
-                "online", "--input", "corpus.txt", "--backend", "eager", "--device", "cpu",
-                "--width", "6", "--lanes", "4", "--block-size", "4",
-                "--history-depth", "3", "--eps-history", "0.1",
+            source = root / "readout.pt"
+            destination = root / "continued.pt"
+            torch.save(
+                {"format": "rrt-online-v1", "model": {"logits.v": torch.zeros(4, 8)}}, source,
             )
-            _rrt(root, *options, "--output", "whole.pt")
-            _rrt(root, *options, "--max-bytes", "6", "--output", "prefix.pt")
-            _rrt(root, "online", "--backend", "eager", "--resume", "prefix.pt", "--output", "continued.pt")
-            whole = torch.load(root / "whole.pt", weights_only=True)
-            continued = torch.load(root / "continued.pt", weights_only=True)
-            self.assertEqual(continued["settings"]["history_depth"], 3)
-            torch.testing.assert_close(continued["model"]["logits.v"], whole["model"]["logits.v"])
+            args = ["rrt", "online", "--resume", str(source), "--output", str(destination)]
+            with patch.object(sys, "argv", args), redirect_stderr(StringIO()) as err:
+                self.assertEqual(main(), 2)
+            self.assertIn("does not contain matrix logits", " ".join(err.getvalue().split()))
+            self.assertFalse(destination.exists())
 
     def test_s8_online_stream_uses_both_schedules_and_scores_the_final_byte(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

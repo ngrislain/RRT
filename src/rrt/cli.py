@@ -38,7 +38,7 @@ if TYPE_CHECKING:
     import torch
     from torch.utils.tensorboard import SummaryWriter
 
-    from .online import OnlineReport
+    from .online import OnlineReport, OnlineTrainer
     from .training import RRT
 
 
@@ -56,8 +56,6 @@ _MODEL_OPTIONS = (
     ("eps_c", _epsilon, "Initial bit flip probability for c; auto is 0.1/(8*width)"),
     ("eps_u", _epsilon, "Initial bit flip probability for u; auto is 0.01/(8*width)"),
     ("eps_v", _epsilon, "Initial bit flip probability for v; auto is 0.1/(8*width)"),
-    ("history_depth", int, "Use a fixed copy/STOP path and learn this many lag coefficients; 0 is dense"),
-    ("eps_history", float, "Initial probability for each exploratory history coefficient bit"),
     ("learning_rate", float, "Adam learning rate"),
     ("timeout_penalty", float, "Extra cost of timing out beyond the missed-byte cost"),
     ("feedback", str, "Reward source: none or hamming"),
@@ -86,11 +84,14 @@ _ONLINE_OPTIONS = (
     ("log_every", int, "Scored bytes between monitoring samples"),
     ("checkpoint_every", int, "Scored bytes between resume snapshots; 0 saves only at exit"),
     ("resume", Path, "Read-only online checkpoint to continue from"),
+    ("validation_file", Path, "Held-out validation byte file"),
+    ("test_file", Path, "Held-out test byte file"),
+    ("eval_every", int, "Scored bytes between held-out evaluations; 0 evaluates at start and end only"),
+    ("eval_targets", int, "Maximum next-byte targets to score per held-out file"),
 )
 _RESUME_SETTINGS = (
     "width", "stop", "learning_rate", "timeout_penalty", "feedback", "seed", "lanes",
     "block_size", "max_updates", "restart_probability", "discount", "baseline_decay",
-    "history_depth", "eps_history",
 )
 _LOG_DIR = ("log_dir", Path, "TensorBoard directory containing all runs")
 _MONITOR_OPTIONS = (_LOG_DIR, ("port", int, "Local TensorBoard port"))
@@ -276,10 +277,7 @@ def _save(model: RRT, destination: Path) -> None:
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=destination.parent) as temporary:
         torch.save(
-            {
-                "width": model.width, "stop": model.stop, "history_depth": model.history_depth,
-                "model": model.state_dict(),
-            },
+            {"width": model.width, "stop": model.stop, "model": model.state_dict()},
             temporary,
         )
         temporary.flush()
@@ -342,7 +340,6 @@ def _training_model(
     model = RRT(
         args.width, stop=args.stop, eps_s0=args.eps_s0, eps_a=args.eps_a,
         eps_b=args.eps_b, eps_c=args.eps_c, eps_u=args.eps_u, eps_v=args.eps_v,
-        history_depth=args.history_depth, eps_history=args.eps_history,
     ).to(device)
     execution = "compiled Torch" if args.backend != "eager" else "eager Torch"
     optimizer = torch.optim.Adam(model.parameters(), lr=args.learning_rate)
@@ -516,13 +513,49 @@ def _log_online(writer: SummaryWriter, report: OnlineReport, lanes: int) -> str:
     )
 
 
+def _heldout_bytes(args: argparse.Namespace, input_path: Path | None) -> dict[str, bytes]:
+    paths = [input_path] if input_path is not None and input_path != Path("-") else []
+    splits = {}
+    for name, source in (("validation", args.validation_file), ("test", args.test_file)):
+        if source is None:
+            continue
+        path = source.expanduser()
+        if not path.is_file():
+            raise ValueError(f"--{name}-file must be a regular file: {path}")
+        if any(path.samefile(other) for other in paths):
+            raise ValueError(f"--{name}-file must differ from the training and other held-out files")
+        with path.open("rb") as stream:
+            data = stream.read(args.eval_targets + 1)
+        if len(data) < 2:
+            raise ValueError(f"--{name}-file must contain at least two bytes: {path}")
+        paths.append(path)
+        splits[name] = data
+    return splits
+
+
+def _log_heldout(
+    writer: SummaryWriter, console: Console, trainer: OnlineTrainer,
+    splits: dict[str, bytes], step: int, seed: int,
+) -> None:
+    for name, data in splits.items():
+        report = trainer.evaluate(data, seed=seed)
+        writer.add_scalar(f"{name}/loss", report.loss, step)
+        writer.add_scalar(f"{name}/coverage", report.coverage, step)
+        writer.add_scalar(f"{name}/copy_loss", report.copy_loss, step)
+        console.print(Text(
+            f"byte {step:,}  {name} loss {report.loss:.4f} bits/byte  "
+            f"copy {report.copy_loss:.4f}  coverage {report.coverage:.1%}  "
+            f"({report.targets:,} targets)"
+        ))
+
+
 class _OnlineInterrupt:
     requested = False
-    reading = False
+    can_interrupt = False
 
     def handle(self, _signum: int, _frame: FrameType | None) -> None:
         self.requested = True
-        if self.reading:
+        if self.can_interrupt:
             raise KeyboardInterrupt
 
 
@@ -557,12 +590,14 @@ def _online(args: argparse.Namespace, console: Console, *, colorful: bool) -> No
         raise ValueError(
             "max bytes must be 0 or at least 2; log every positive; checkpoint every nonnegative"
         )
+    if args.eval_every < 0 or args.eval_targets < 1:
+        raise ValueError("eval every must be nonnegative and eval targets must be positive")
     destination = _checkpoint_path(args.output)
     saved = load_online_checkpoint(args.resume.expanduser()) if args.resume is not None else None
     if saved is not None:
-        args.history_depth = 0  # Snapshots predating history mode always use the dense model.
-        for name, value in saved["settings"].items():
-            setattr(args, name, value)
+        for name in _RESUME_SETTINGS:
+            if name in saved["settings"]:
+                setattr(args, name, saved["settings"][name])
         if args.device not in ("auto", saved["device"]):
             raise ValueError(f"resume requires the original training device: {saved['device']}")
         args.device = saved["device"]
@@ -580,6 +615,7 @@ def _online(args: argparse.Namespace, console: Console, *, colorful: bool) -> No
     streaming = input_path == Path("-")
     if streaming and sys.stdin.isatty():
         raise ValueError("--input - requires corpus bytes on stdin")
+    heldout = _heldout_bytes(args, input_path)
     model, optimizer, rng, execution = _training_model(args)
     trainer = OnlineTrainer(
         model, optimizer, generator=rng, lanes=args.lanes, block_size=args.block_size,
@@ -645,15 +681,31 @@ def _online(args: argparse.Namespace, console: Console, *, colorful: bool) -> No
             metrics = "starting"
             interrupt = _OnlineInterrupt()
             original_sigint = signal.signal(signal.SIGINT, interrupt.handle)
+            last_evaluated: int | None = None
+
+            def evaluate() -> None:
+                nonlocal last_evaluated
+                if not heldout or scored == last_evaluated or interrupt.requested:
+                    return
+                try:
+                    interrupt.can_interrupt = True
+                    _log_heldout(writer, console, trainer, heldout, scored, args.seed ^ 0x4556414C)
+                    last_evaluated = scored
+                except KeyboardInterrupt:
+                    interrupt.requested = True
+                finally:
+                    interrupt.can_interrupt = False
+
             try:
+                evaluate()
                 while not interrupt.requested and (total is None or scored < total):
                     try:
-                        interrupt.reading = True
+                        interrupt.can_interrupt = True
                         target = stream.read(1)
                     except KeyboardInterrupt:
                         break
                     finally:
-                        interrupt.reading = False
+                        interrupt.can_interrupt = False
                     if not target or interrupt.requested:
                         break
                     # Only the current byte is passed to prediction; the new byte is its target.
@@ -669,6 +721,8 @@ def _online(args: argparse.Namespace, console: Console, *, colorful: bool) -> No
                         progress.update(task, completed=scored, metrics=metrics)
                         if not colorful:
                             print(f"byte {scored:,}  {metrics}", file=sys.stderr)
+                    if args.eval_every and scored % args.eval_every == 0:
+                        evaluate()
                 if report is not None and scored != last_logged:
                     metrics = _log_online(writer, report, args.lanes)
                     if not colorful:
@@ -679,6 +733,9 @@ def _online(args: argparse.Namespace, console: Console, *, colorful: bool) -> No
                     raise KeyboardInterrupt
                 if not scored:
                     raise ValueError("online training requires at least two bytes")
+                evaluate()
+                if interrupt.requested:
+                    raise KeyboardInterrupt
                 progress.update(task, completed=scored, total=scored, metrics=metrics)
             finally:
                 signal.signal(signal.SIGINT, original_sigint)
