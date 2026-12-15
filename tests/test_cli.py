@@ -86,6 +86,7 @@ class TestCli(unittest.TestCase):
             options = (
                 "online", "--input", str(corpus), "--backend", "eager", "--device", "cpu",
                 "--width", "3", "--lanes", "2", "--block-size", "3",
+                "--learning-rate", "0.01",
                 "--checkpoint-every", "2", "--restart-probability", "0:1,3:0.25",
             )
             _rrt(root, *options, "--output", "whole.pt")
@@ -112,6 +113,7 @@ class TestCli(unittest.TestCase):
                     self.assertIn(f"Scored {scored} next bytes", result.stderr)
                     branch = torch.load(root / output, weights_only=True)
                     self.assertEqual(branch["trainer"]["scored"], scored)
+                    self.assertEqual(branch["optimizer"]["param_groups"][0]["lr"], 0.01)
                     self.assertNotIn("history_depth", branch["settings"])
                     self.assertNotIn("eps_history", branch["settings"])
                     self.assertEqual(start.read_bytes(), starting_bytes)
@@ -157,7 +159,7 @@ class TestCli(unittest.TestCase):
             env = {key: value for key, value in os.environ.items() if not key.startswith("RRT_")}
             command = [
                 sys.executable, "-c", "from rrt.cli import main; raise SystemExit(main())",
-                "online", "--input", "-", "--max-bytes", "5", "--log-every", "1",
+                "--config", "rrt.toml", "--input", "-", "--max-bytes", "5", "--log-every", "1",
             ]
             result = subprocess.run(
                 command, cwd=root, env=env, input=b"abcdef", capture_output=True, timeout=30,
@@ -165,7 +167,8 @@ class TestCli(unittest.TestCase):
             )
             self.assertEqual(result.returncode, 0, result.stderr.decode())
             self.assertIn(b"Scored 4 next bytes", result.stderr)
-            self.assertTrue((root / "output" / "rrt-online.pt").is_file())
+            saved = torch.load(root / "output" / "rrt-online.pt", weights_only=True)
+            self.assertEqual(saved["optimizer"]["param_groups"][0]["lr"], 0.1)
             (run_dir,) = (root / "output" / "tensorboard").iterdir()
             events = event_accumulator.EventAccumulator(str(run_dir)).Reload()
             self.assertEqual([point.step for point in events.Scalars("online/mean_reward")], [1, 2, 3, 4])
@@ -186,9 +189,11 @@ class TestCli(unittest.TestCase):
                 encoding="utf-8",
             )
             help_text = _rrt(root, "train", "--help", RRT_STEPS="3").stdout
+            self.assertIn("usage: rrt", _rrt(root).stdout)
             self.assertIn("[RRT_STEPS]", help_text)
             self.assertIn("(default: 3)", help_text)
             self.assertIn("[rrt.toml]", help_text)
+            self.assertIn("Adam learning rate [built-in] (default: 0.1)", help_text)
             self.assertIn("default: 6011", _rrt(root, "monitor", "--help").stdout)
             training = _rrt(root, "train", "--steps", "2", RRT_STEPS="3")
             self.assertEqual(training.stdout.strip(), "model.pt")

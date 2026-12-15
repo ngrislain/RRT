@@ -137,6 +137,9 @@ with `OnlineTrainer.finish()`.
 
 ## Run and schedule online training
 
+Training flags without a subcommand select online training, for example
+`uv run rrt --input corpus.txt`. Bare `uv run rrt` shows help.
+
 ```sh
 uv run rrt online --input corpus.txt --block-size 128 \
   --max-updates 0:4,1000:8,5000:16 \
@@ -156,6 +159,9 @@ idle longer, so track idle rate as you change the schedule.
 
 Use `--input -` for stdin, `--max-bytes` to limit the stream including the
 first input byte, and `[online]` in [`rrt.toml`](../rrt.toml) for defaults.
+Fresh online and fixed-window runs default to an Adam learning rate of
+`0.1`. Set `--learning-rate` or `learning_rate` under the corresponding
+`[online]` or `[train]` section to override it.
 The [`OnlineTrainer.predict` and `score` API](../src/rrt/online.py)
 exposes the ensemble forecast separately from the scored report.
 `uv run rrt monitor` shows `online/mean_reward`, lane and ensemble
@@ -218,9 +224,13 @@ Evaluation runs at startup (or the resumed checkpoint position), every
 `--eval-every` scored training bytes, and at normal completion. Use `0`
 for startup and completion only. Each pass reads at most `--eval-targets`
 next-byte targets per file, from a fixed prefix, with fresh lanes and
-the same seed and final matrix-cap and reboot settings. Evaluation
-does not update the model, consume training RNG, or advance the training
-input.
+the same seed and final matrix-cap and reboot settings. The logits stay
+frozen, but each live byte step samples fresh $b,c,u,v$, each matrix
+update samples a fresh $A$, and each lane boot samples $S_0$.
+The evaluation seed resets once per pass, not once per byte, so
+checkpoints can be compared under the same starting RNG stream.
+Evaluation does not update the model, consume training RNG, or advance
+the training input.
 
 TensorBoard reports `validation/loss` and `test/loss` as mean ensemble
 Hamming errors **per target byte**, with eight errors charged when no
@@ -246,18 +256,25 @@ continuation. `--resume` leaves the starting checkpoint untouched. For
 runs made before this change, use the `*.resume.pt` file as input; the
 old weights export does not contain the training state.
 
-The snapshot preserves the logits, Adam state, random generator, lane
-states, partial-block credit, schedules, and input position. For a file,
-the trainer seeks to the saved position. For stdin, replay the same stream
-from byte zero; the trainer skips bytes it already consumed. Resume on the
-original device type. `--max-bytes` is an absolute limit on the stream,
-including the bytes already consumed.
+The snapshot preserves the logits, Adam state (including its learning
+rate), random generator, lane states, partial-block credit, schedules, and
+input position. For a file, the trainer seeks to the saved position. For
+stdin, replay the same stream from byte zero; the trainer skips bytes it
+already consumed. Resume on the original device type. `--max-bytes` is an
+absolute limit on the stream, including the bytes already consumed.
+
+For the [README's Wikipedia example](../README.md#online-training-on-english-wikipedia),
+skip the 2,050 reserved bytes before replaying the training stream and
+reuse the same validation and test files:
 
 ```sh
 set -o pipefail
-uv run rrt data --corpus wikipedia --language en --no-cache |
-  uv run rrt online --input - --resume output/wikipedia-en-online.pt \
-    --max-bytes 20000 --output output/wikipedia-en-continued.pt
+uv run rrt data --corpus wikipedia --language en --snapshot 20261201 --no-cache |
+  tail -c +2051 |
+  uv run rrt --input - --resume output/wikipedia-en-32x32-lr-0.1.pt \
+    --validation-file output/wikipedia-en/validation.txt \
+    --test-file output/wikipedia-en/test.txt \
+    --output output/wikipedia-en-continued.pt
 ```
 
 ### Compiled online updates

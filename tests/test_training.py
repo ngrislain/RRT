@@ -18,6 +18,30 @@ def _pin(model: RRT, name: str, values: Sequence[int] | Sequence[Sequence[int]])
 
 
 class TestTraining(unittest.TestCase):
+    def test_s12_heldout_resamples_matrix_and_readout_each_byte(self) -> None:
+        for tensor, bit in (("A", (0, 1, 0)), ("v", (0, 0))):
+            with self.subTest(tensor=tensor):
+                model = RRT(2)
+                for name, values in (
+                    ("S0", [0, 0]), ("b", [0, 1]), ("c", [0, 0]),
+                    ("u", [0, 1]), ("v", [1, 0]),
+                ):
+                    _pin(model, name, values)
+                _pin(model, "A", [[0, 1], [0, 0]])
+                model.logits[tensor][bit] = 0  # Only this bit is stochastic.
+                trainer = OnlineTrainer(
+                    model, None, generator=torch.Generator().manual_seed(1),
+                    lanes=1, block_size=1, max_updates=parse_schedule("1", int),
+                    restart_probability=parse_schedule("0.00001", float),
+                )
+                data = b"\x01" * 65
+                result = trainer.evaluate(data, seed=7)
+                # Reusing one draw would produce either all correct bytes or all one-bit errors.
+                self.assertEqual(result.coverage, 1)
+                self.assertGreater(result.loss, 0)
+                self.assertLess(result.loss, 1)
+                self.assertEqual(trainer.evaluate(data, seed=7), result)
+
     def test_s12_heldout_abstentions_are_charged_and_training_lane_is_untouched(self) -> None:
         model = RRT(1)
         for name, value in (("S0", 1), ("b", 0), ("c", 0), ("u", 1), ("v", 1)):

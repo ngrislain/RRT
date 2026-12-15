@@ -28,6 +28,8 @@
   `.resume.pt` files.
 - Fresh models use a sparse near-identity and copy-readout initialization,
   with separate configurable bit-flip probabilities for each tensor.
+- Fresh online and fixed-window runs default to an Adam learning rate of `0.1`.
+- Passing training flags without a subcommand selects `rrt online`.
 
 ## [0.2.0] — 2026-12-07
 

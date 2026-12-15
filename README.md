@@ -6,16 +6,33 @@ Reinforced Random Transition
 
 ### Online training on English Wikipedia
 
-From the repository root, start a fresh online run on the Apple GPU.
-The default model has 256 state bytes per lane and 32 lanes:
+From the repository root, stream English Wikipedia into online training on
+the Apple GPU. The first two 1,025-byte slices are reserved for validation
+and test; training starts at byte 2,051 with the default learning rate of `0.1`.
 
 ```sh
 set -o pipefail
-uv run rrt data --corpus wikipedia --language en --no-cache |
-  uv run rrt online --input - --device mps --output output/wikipedia-en-256x32.pt
+mkdir -p output/wikipedia-en
+uv run rrt data --corpus wikipedia --language en --snapshot 20261201 --no-cache |
+  (
+    set -e
+    dd bs=1 count=1025 of=output/wikipedia-en/validation.txt status=none
+    dd bs=1 count=1025 of=output/wikipedia-en/test.txt status=none
+    uv run rrt --input - --device mps --width 32 \
+      --validation-file output/wikipedia-en/validation.txt \
+      --test-file output/wikipedia-en/test.txt \
+      --output output/wikipedia-en-32x32-lr-0.1.pt
+  )
 ```
 
-The schedules in [`rrt.toml`](rrt.toml) raise the per-lane matrix cap from
+In a second terminal, run `uv run rrt monitor` and open
+<http://127.0.0.1:6006>. TensorBoard shows `validation/loss` and `test/loss`
+alongside prediction coverage and the previous-byte baseline. See the
+[held-out evaluation guide](docs/training.md#track-validation-and-test-loss)
+for details.
+
+The default online model has 256 state bytes per lane and 32 lanes. The
+schedules in [`rrt.toml`](rrt.toml) raise the per-lane matrix cap from
 4 to 8 to 16 and lower the reboot probability from `0.125` to `0.0625`
 to `0.015625` after 1,000 and 5,000 scored bytes. The command trains
 through EOF. For a shorter run, add `--max-bytes 10000` to `rrt online`.
@@ -24,15 +41,33 @@ See [Online training](docs/training.md) for the estimator and schedule tuning.
 
 Online training logs every 10 scored bytes and saves a resumable checkpoint
 to `--output` every 1,000 scored bytes by default, on completion, and on
-Ctrl-C. To continue, replay the same input, pass
-`--resume output/wikipedia-en-256x32.pt`, and choose a new `--output` path.
-The starting checkpoint is read-only. See
-[resuming online training](docs/training.md#resume-online-training) for
-the full command.
+Ctrl-C.
 
-Add `--validation-file validation.txt --test-file test.txt` to log
-[held-out loss and the copy baseline](docs/training.md#track-validation-and-test-loss)
-while training.
+### Resume the latest English Wikipedia run
+
+From the repository root, resume `output/wikipedia-en-continued.pt`,
+the Apple GPU checkpoint at 5,517,000 scored bytes:
+
+```sh
+set -o pipefail
+uv run rrt data --corpus wikipedia --language en --snapshot 20261201 --no-cache |
+  tail -c +2051 |
+  uv run rrt online --input - --device mps \
+    --resume output/wikipedia-en-continued.pt \
+    --validation-file output/wikipedia-en/validation.txt \
+    --test-file output/wikipedia-en/test.txt \
+    --output output/wikipedia-en-continued-2.pt
+```
+
+`tail` removes the same 2,050 held-out bytes as in the original run.
+`rrt` skips the already-consumed training bytes and restores the optimizer,
+including its learning rate of `0.1`. Each continuation needs an unused
+`--output` path. Use the resulting checkpoint as `--resume` next time.
+
+If you only ran the fresh-start example above, use
+`output/wikipedia-en-32x32-lr-0.1.pt` as `--resume`. See
+[resuming online training](docs/training.md#resume-online-training) for
+details.
 
 ### Fixed-window training
 
@@ -55,13 +90,11 @@ training. Without it, `rrt data` caches the text in the git-ignored
 `.cache/data/` directory and prints the file path. For a smaller corpus,
 choose `wikipedia-opus` (the default) or `tatoeba`.
 
-In a second terminal, run `uv run rrt monitor` and open
-<http://127.0.0.1:6006> for TensorBoard. Training shows live Rich progress in
-a terminal and writes a new TensorBoard run under `output/tensorboard`.
-
-Edit [rrt.toml](rrt.toml) to set project defaults, or run `uv run rrt train`
-in a terminal to pick a corpus. Text is read as bytes. Training uses
-compiled PyTorch. Select an Apple GPU with `--device mps` or a CUDA GPU
+Fresh runs of both training commands default to an Adam learning rate of
+`0.1`. With training flags, `uv run rrt --input corpus.txt` selects online
+training. Run `uv run rrt online` in a terminal to pick a corpus, or edit
+[rrt.toml](rrt.toml) to set project defaults. Text is read as bytes. Training
+uses compiled PyTorch. Select an Apple GPU with `--device mps` or a CUDA GPU
 with `--device cuda`. The [training guide](docs/training.md) covers
 configuration, monitoring, and the learning objective.
 

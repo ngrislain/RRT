@@ -5,6 +5,7 @@
 # device = "cuda"  # Use "mps" for an Apple GPU. "auto" selects CUDA or CPU.
 # backend = "torch"  # Compiled PyTorch; "eager" skips compilation.
 # steps = 1000
+# learning_rate = 0.1
 # output = "output/model.pt"
 
 [online]
@@ -12,6 +13,7 @@
 # width = 256
 # lanes = 32
 # block_size = 64
+# learning_rate = 0.1
 # Initialization bit flip probabilities. "auto" scales with the state width.
 # eps_s0 = "auto"
 # eps_a = "auto"

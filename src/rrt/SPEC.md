@@ -32,8 +32,9 @@ non-overlapping windows from stdin, at most one batch at a time. Premature
 EOF prevents checkpoint creation for fixed-step runs. `--until-eof`
 trains on all complete windows, including a partial final batch. Flags
 override `RRT_*` environment variables, then `rrt.toml`,
-then packaged defaults. A missing corpus is prompted for only in a
-terminal unless prompting is disabled; non-interactive invocations use
+then packaged defaults. `rrt train` and `rrt online` default to an Adam
+learning rate of `0.1` for fresh runs. A missing corpus is prompted for only
+in a terminal unless prompting is disabled; non-interactive invocations use
 the demo instead. A successful run saves the state dict, width, and
 stop byte to a new checkpoint path and writes per-update TensorBoard
 scalars in a new run directory, including mean sequence return and mean
@@ -63,9 +64,11 @@ subtracts from the current draw score. `finish` applies the last
 partial block without scoring an unmatched forecast.
 
 **S8 — Online CLI.** `rrt online` reads a file or stdin byte by byte up
-to EOF or `--max-bytes`. It accepts a constant or increasing `byte:value`
-milestones starting at zero for `--max-updates` and
-`--restart-probability`. Rates must lie in `(0, 1]`; caps can be zero.
+to EOF or `--max-bytes`. Training flags without a subcommand select
+online mode; `rrt` without arguments prints help. Online mode accepts
+constants or increasing `byte:value` milestones starting at zero for
+`--max-updates` and `--restart-probability`. Rates must lie in `(0, 1]`;
+caps can be zero.
 Milestones take effect after the specified number of targets are scored.
 The command uses S5 configuration precedence and checkpoint safety, and
 logs online metrics and active schedules to TensorBoard every ten scored
@@ -101,7 +104,8 @@ clock. Resume uses the saved logits.
 `--test-file` optionally provide separate, untrained byte sequences.
 Each pass uses at most `--eval-targets` targets per split, frozen logits,
 fresh lanes and a fixed independent generator, with the run's final cap
-and reboot probability. Evaluate on entry, at configured scored-byte
-intervals, and on normal completion, without modifying the training
-state. Log mean ensemble Hamming loss (eight errors for abstention),
-coverage, and the previous-byte loss.
+and reboot probability. Draw coefficients at the same byte, matrix-update,
+and lane-reboot boundaries as training. Evaluate on entry, at configured
+scored-byte intervals, and on normal completion, without modifying the
+training state. Log mean ensemble Hamming loss (eight errors for
+abstention), coverage, and the previous-byte loss.

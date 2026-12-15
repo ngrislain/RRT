@@ -1,5 +1,112 @@
 # RRT experiment log
 
+## 2026-12-12 — Learning-rate grids until validation changes
+
+**Question.** At what tested rate does the dense width-32 ensemble
+first change validation loss, and does test loss move in the same direction?
+
+**Setup.** Use the [dense width-32 pilot](#2026-12-12--dense-width-32-learning-rate-pilot)
+unchanged: commit `6d89470`, one CPU thread, the same 16,384 training
+targets, and seeds 0 and 1. Finish both seeds at each candidate rate.
+Stop at the first exact loss difference from copy on either validation
+split, then evaluate that rate on the dashboard's 1,024-target test split.
+The ascending grid stopped at `0.15`; the doubling grid starting from
+the already-measured `0.10` stopped at `0.20`.
+
+**Result.** Across the two seeds, the dashboard validation and test
+losses were **2.98340** and **3.10107** at `0.15`, and **3.42676** and
+**3.51270** at `0.20`, in wrong bits per byte. The copy baselines were
+**2.72168** and **2.85352**, respectively. Both rates were worse than
+copy at both validation splits and on test in each seed. All
+evaluations had full coverage.
+
+**Conclusion.** These rates can move the ensemble away from copying,
+but the new predictions increase errors. `0.15` is the smallest rate
+tested that changed validation loss in this pilot.
+
+**Repeat.**
+
+```sh
+set -o pipefail
+uv run --locked python -u output/wiki-lr-pilot-20261212/pilot.py \
+  --grid 0.15 0.2 0.3 0.5 0.75 1.0 1.5 2.0 |
+  tee output/wiki-lr-pilot-20261212/grid.jsonl
+uv run --locked python -u output/wiki-lr-pilot-20261212/pilot.py \
+  --grid 0.2 0.4 0.8 1.6 |
+  tee output/wiki-lr-pilot-20261212/doubling-grid.jsonl
+```
+
+## 2026-12-12 — Dense width-32 pilot at Adam 0.1
+
+**Question.** Can a tenfold increase over `0.01` improve the ensemble?
+
+**Setup.** Repeat the [dense width-32 pilot](#2026-12-12--dense-width-32-learning-rate-pilot)
+at `0.1` using the same commit, CPU backend, training bytes, 16,384-target
+budget, seeds 0 and 1, and two validation splits.
+
+**Result.** The ensemble copied the previous byte on all 5,120
+validation targets in each seed, with full coverage. Loss stayed at
+**2.72168** wrong bits per byte on the dashboard split and **2.90649**
+on the extra split. Mean lane reward on the dashboard split was
+**4.9906/8**, down from **5.1314/8** at `0.03`. One Bernoulli bit changed
+its most likely value in seed 0, and none did in seed 1.
+
+**Conclusion.** `0.1` did not improve ensemble predictions and earned
+less lane reward than `0.03` at this budget.
+
+**Repeat.**
+
+```sh
+set -o pipefail
+uv run --locked python -u output/wiki-lr-pilot-20261212/pilot.py --rate 0.1 |
+  tee output/wiki-lr-pilot-20261212/rate-0.1.jsonl
+```
+
+## 2026-12-12 — Dense width-32 learning-rate pilot
+
+**Question.** Does increasing Adam from `0.01` to `0.03` move the dense
+model's ensemble past the previous-byte baseline?
+
+**Setup.** Commit `6d89470`, eager CPU, one thread, width 32, 32 lanes,
+block size 64, seeds 0 and 1, automatic bit-flip probabilities, and no
+reward feedback. Start both rates from the same initialization and
+training RNG seed in each pair. Train on 16,384 targets starting after
+the first 2,050 bytes of the December 1 English Wikipedia snapshot, using
+the matrix-cap and reboot schedules in [`rrt.toml`](rrt.toml). This is a
+fresh-start comparison. The existing 5,820,082-target checkpoint was
+left intact.
+
+**Evaluation.** Score the dashboard's 1,024-target validation set and
+an extra 4,096 targets from snapshot offsets `[100001:104098)` (zero-based
+bytes, including the first input). Neither slice overlaps pilot training.
+Start fresh lanes for each evaluation with RNG seed `seed ^ 0x4556414C`,
+cap 16, and reboot probability `1/64`. The test split was not scored.
+
+**Result.** At initialization and at both rates, both seeds copied the
+input on all 5,120 validation targets, with full coverage. Ensemble
+loss matched copy at **2.72168** wrong bits per byte on the dashboard
+slice and **2.90649** on the extra slice. On the dashboard slice, mean
+lane reward rose from **4.9576/8** at `0.01` to **5.1314/8** at `0.03`,
+averaged over seeds. No Bernoulli bit changed its most likely value
+relative to initialization.
+
+**Conclusion.** A larger rate improved lane reward faster at this
+budget, without changing the ensemble forecast. This pilot gives no
+validation reason to raise the rate; it does not establish what a
+longer run or a higher-rate continuation would do.
+
+**Repeat.** Reuse `output/wiki-history-lr-20261211/prefix.txt` (120,003
+bytes, SHA-256
+`456133478e78d5c16d6dcad4d5f05ede9b26a80a9c5679dc12932e0d6c15a48e`)
+and `output/wikipedia-en/validation.txt`. The driver checks the saved
+validation and test files against the first 2,050 snapshot bytes.
+
+```sh
+set -o pipefail
+uv run --locked python -u output/wiki-lr-pilot-20261212/pilot.py |
+  tee output/wiki-lr-pilot-20261212/results.jsonl
+```
+
 ## 2026-12-11 — Four-lag initialization and Adam sweep
 
 **Setup.** This experiment used the retired four-lag readout (`b49e9af`),

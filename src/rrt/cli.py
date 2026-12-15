@@ -133,9 +133,8 @@ def _config_option() -> _ArgumentParser:
     return parser
 
 
-def _read_config(argv: list[str]) -> tuple[Path, dict[str, dict[str, object]]]:
-    args, _ = _config_option().parse_known_args(argv)
-    specified = getattr(args, "config", None) or os.environ.get("RRT_CONFIG")
+def _read_config(path_option: Path | None) -> tuple[Path, dict[str, dict[str, object]]]:
+    specified = path_option or os.environ.get("RRT_CONFIG")
     path = Path(specified or "rrt.toml").expanduser()
     try:
         with path.open("rb") as file:
@@ -171,7 +170,7 @@ def _parser(config_path: Path, config: dict[str, dict[str, object]]) -> argparse
         parents=[common],
         description="Fetch text corpora, train a byte predictor, and inspect its learning curves.",
         epilog=(
-            "Run 'uv run rrt online --input corpus.txt' or 'uv run rrt monitor'. "
+            "Online training is the default with training flags: 'uv run rrt --input corpus.txt'. "
             "Settings: flags > RRT_* environment > rrt.toml > built-in defaults."
         ),
     )
@@ -766,8 +765,14 @@ def main() -> int:
     colorful = _color_terminal(sys.stderr)
     console = Console(stderr=True, force_terminal=colorful)
     try:
-        config_path, config = _read_config(argv)
+        config_args, command_args = _config_option().parse_known_args(argv)
+        config_path, config = _read_config(getattr(config_args, "config", None))
         parser = _parser(config_path, config)
+        if (
+            command_args and command_args[0].startswith("--")
+            and command_args[0] not in ("--", "--help")
+        ):
+            argv = ["online", *argv]
         args = parser.parse_args(argv)
         if args.command is None:
             parser.print_help()
