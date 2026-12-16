@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 330" width="100%"
+     role="img" aria-labelledby="title desc"
+     font-family="ui-sans-serif, system-ui, -apple-system, Helvetica, Arial, sans-serif">
+  <title id="title">Credit segments within one optimizer block</title>
+  <desc id="desc">
+    Two lanes share five scored ticks numbered zero through four, with the same logits
+    throughout the block. Both traces start empty. Lane one reboots before tick two,
+    so at tick four its trace contains scores from ticks two, three, and four.
+    Lane two reboots before tick three, so its trace at tick four contains only scores
+    from ticks three and four. The discount age starts at zero in every segment.
+  </desc>
+
+  <rect x="1" y="1" width="838" height="328" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="28" y="42" fill="#0f172a" font-size="26" font-weight="700">Credit segments within one optimizer block</text>
+  <text x="28" y="70" fill="#475569" font-size="17">Two lanes share the byte window and keep the same logits for all five ticks.</text>
+
+  <g fill="#475569" font-size="16" font-weight="600" text-anchor="middle">
+    <text x="214" y="102">Tick 0</text>
+    <text x="346" y="102">Tick 1</text>
+    <text x="478" y="102">Tick 2</text>
+    <text x="610" y="102">Tick 3</text>
+    <text x="742" y="102">Tick 4</text>
+  </g>
+
+  <g fill="#f8fafc" stroke="#94a3b8">
+    <rect x="148" y="114" width="264" height="66" rx="6"/>
+    <rect x="148" y="201" width="396" height="66" rx="6"/>
+  </g>
+  <g fill="#eff6ff" stroke="#2563eb" stroke-width="1.5">
+    <rect x="412" y="114" width="396" height="66" rx="6"/>
+    <rect x="544" y="201" width="264" height="66" rx="6"/>
+  </g>
+  <g fill="#0f172a" font-size="17" font-weight="700">
+    <text x="28" y="151">Lane 1</text>
+    <text x="28" y="238">Lane 2</text>
+  </g>
+  <g fill="#334155" font-size="15" font-weight="600">
+    <text x="161" y="136">Empty trace at block start</text>
+    <text x="161" y="223">Empty trace at block start</text>
+  </g>
+  <g fill="#1e3a8a" font-size="15" font-weight="600">
+    <text x="425" y="136">Reboot before tick 2</text>
+    <text x="557" y="223">Reboot before tick 3</text>
+  </g>
+  <g fill="#0f172a" font-size="15" text-anchor="middle">
+    <text x="214" y="164">Age 0</text>
+    <text x="346" y="164">Age 1</text>
+    <text x="478" y="164">Age 0</text>
+    <text x="610" y="164">Age 1</text>
+    <text x="742" y="164">Age 2</text>
+    <text x="214" y="251">Age 0</text>
+    <text x="346" y="251">Age 1</text>
+    <text x="478" y="251">Age 2</text>
+    <text x="610" y="251">Age 0</text>
+    <text x="742" y="251">Age 1</text>
+  </g>
+
+  <text x="28" y="304" fill="#334155" font-size="17">At tick 4, lane 1 credits draws from ticks 2–4; lane 2 credits draws from ticks 3–4.</text>
+</svg>

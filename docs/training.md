@@ -5,6 +5,8 @@ a stream. It predicts after each input byte and scores that prediction when
 the next real byte arrives. Lanes carry state across bytes, and one optimizer
 step combines the scores from a block of observed targets. Use
 [`rrt train`](#train-with-fixed-windows) for fixed-window training.
+For a worked derivation starting with a single Bernoulli draw, see
+[From a sampled bit to REINFORCE](convergence.md#from-a-sampled-bit-to-reinforce).
 
 ## Parallel rollouts and reward
 
