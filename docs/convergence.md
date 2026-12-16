@@ -5,8 +5,8 @@ lang: en
 
 # What the current trainer guarantees
 
-The [online trainer](training.md) gives an **unbiased gradient of the
-expected reward within the current optimizer block, conditional on the
+The [online trainer](../docs/training.md) gives an **unbiased gradient
+of the expected reward within the current optimizer block, conditional on the
 state it starts with**. Repeated independent estimates of that gradient
 converge when the logits and sampling objective are held fixed.
 Convergence of the logits is a separate result: below we prove
@@ -14,7 +14,10 @@ stationarity for stochastic gradient ascent with diminishing steps on
 a fixed objective. The streaming setup with carried lane states and
 constant-learning-rate Adam does not satisfy those assumptions in general.
 
-To generate a standalone LaTeX file, run from the repository root:
+From the repository root, run `make pdf` for `output/convergence.pdf`,
+`make html` for `output/convergence.html`, or `make docs` for both.
+Both builds require Pandoc; the PDF build also requires a LaTeX engine.
+To generate a standalone LaTeX source file instead:
 
 ```sh
 mkdir -p output
@@ -330,13 +333,13 @@ Let $T$ be the number of ticks up to, but excluding, the next boot.
 The independent reboot coins give $\Pr(T>t)=(1-\rho)^t$. Define
 
 $$
-J_{\rm cyc}(\theta)=
+J_{\mathrm{cyc}}(\theta)=
   \mathbb E_\theta\!\left[\sum_{t=0}^{T-1}\gamma^t r_t\right].
 $$
 
 With $e_t=\sum_{s=0}^t z_s$, the complete-cycle sum
 $\sum_{t=0}^{T-1}\gamma^t(r_te_t-b_tz_t)$ is unbiased for
-$\nabla J_{\rm cyc}$. To see this, condition on $T$, apply the block
+$\nabla J_{\mathrm{cyc}}$. To see this, condition on $T$, apply the block
 proof to the whole cycle, and average. The estimator is bounded in
 norm by a quadratic in $T$, so its second moment is finite uniformly
 in the logits. With independently sampled cycles at a fixed objective,
@@ -347,7 +350,7 @@ reboots disabled after the first boot. Independence of the reboot coin
 gives an equivalent infinite-horizon objective:
 
 $$
-J_{\rm cyc}(\theta)=\sum_{t=0}^{\infty}
+J_{\mathrm{cyc}}(\theta)=\sum_{t=0}^{\infty}
           \delta^t\mathbb E_\theta[r_t^0],
 \qquad
 \delta=\gamma(1-\rho).
@@ -356,7 +359,7 @@ $$
 Thus $\gamma=1$ gives an undiscounted sum within each cycle while
 the reboot alone discounts distant rewards in expectation. For
 independent, identically distributed cycles, the long-run mean reward
-per byte at $\gamma=1$ is $\rho J_{\rm cyc}$, the ratio of expected
+per byte at $\gamma=1$ is $\rho J_{\mathrm{cyc}}$, the ratio of expected
 cycle reward to expected cycle length. Averaging each cycle's reward
 *divided by its own length* generally targets a different objective.
 Whole-cycle batching is a proposal: updating in the middle of a sampled
@@ -422,11 +425,11 @@ undiscounted stationary reward.
 
 **Leave-one-out lane baseline.** With independently sampled lanes
 given $\mathcal C$ and $B>1$, define
-$b_{i,t}^{\rm peer}=(B-1)^{-1}\sum_{k\ne i}r_{k,t}$.
+$b_{i,t}^{\mathrm{peer}}=(B-1)^{-1}\sum_{k\ne i}r_{k,t}$.
 The peer reward is independent of the entire current trace of lane
 $i$ conditional on $\mathcal C$, and that trace has conditional mean
 zero. Hence the contribution
-$w_{i,t}(r_{i,t}-b_{i,t}^{\rm peer})e_{i,t}$ is unbiased for the same
+$w_{i,t}(r_{i,t}-b_{i,t}^{\mathrm{peer}})e_{i,t}$ is unbiased for the same
 gradient term. This permits centering the full trace. Including lane
 $i$ in its own baseline invalidates the independence argument. Peer
 noise and covariance across lane contributions matter, so variance
