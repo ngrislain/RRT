@@ -131,9 +131,11 @@ differentiate through sampled bits, byte arithmetic, or `STOP`.
 After each optimizer step it clears the traces and discount ages and
 refreshes the probabilities. Surviving lanes retain their byte state.
 The update estimates the block's conditional objective, with credit
-truncated across optimizer boundaries. A last forecast with no target
-makes no contribution. The Python API can apply a final partial block
-with `OnlineTrainer.finish()`.
+truncated across optimizer boundaries. See
+[REINFORCE convergence](convergence.md) for the proof, the conditions
+for convergence, and the effects of applying partial gradients early.
+A last forecast with no target makes no contribution. The Python API
+can apply a final partial block with `OnlineTrainer.finish()`.
 
 ## Run and schedule online training
 

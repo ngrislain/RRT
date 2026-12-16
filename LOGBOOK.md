@@ -1,5 +1,95 @@
 # RRT experiment log
 
+## 2026-12-16 — Small-state online next-byte learning
+
+**Question.** Can a small dense RRT learn a next-byte rule, and does the
+same trainer move beyond the previous-byte baseline on Wikipedia?
+
+**Setup.** Commit `7e9269b`, eager CPU, one thread per process, 32 lanes,
+16-target Adam blocks, and training and evaluation seeds 0 and 1. Sweep
+state widths 2, 4, and 8 and Adam rates 0.003, 0.01, 0.03, and 0.1 from
+the default initialization. Evaluate frozen models with fresh lanes.
+
+- **Positive control.** Train on 4,096 targets from the recurrence
+  $x_{t+1}=3x_t\bmod256$, starting at 1, with a cap of 2 and reboots
+  every byte. Evaluate 512 targets each starting at 5 and 2. Neither
+  evaluation orbit contains training inputs. At 0.03 and 0.1, every
+  width and seed scored **0 errors in 1,024 targets**, versus copy loss
+  of 2.78125 and 2.43750 wrong bits per byte on the two orbits. At 0.01,
+  widths 2 and 4 improved over copy on both orbits in both seeds; at
+  0.003 all predictions still copied the input.
+- **Dense Wikipedia.** Train on 8,192 targets from zero-based snapshot
+  offsets `[2050:10243)`, with matrix cap 4 and reboot probability `1/8`.
+  The 1,024- and 2,048-target validation slices start at offsets 0 and
+  65,536. All 24 trained models copied every validation input, at losses
+  **2.72168** and **2.75732**. The constant byte picked by training-set
+  bitwise majority scored **2.25000** and **2.29297**.
+
+**Gradient check.** Pin a width-2 recurrence except for one Bernoulli
+matrix bit $B$, so its readout accumulates $Bx_t$. For the stream
+`1, 1, 2`, enumerate the four draw pairs at logit zero. The expected
+reward gradient per target is **+0.25000**. Over 256 independent
+128-lane blocks, the current estimator gave **+0.22150** (SE 0.02358).
+Subtracting the other lanes' mean reward from the full eligibility trace
+gave **+0.24873** (SE 0.00161); the sampled gradient standard deviation
+fell from **0.37735** to **0.02579**. Both agree with the exact derivative
+within sampling error. This variance result is specific to this example.
+On dense Wikipedia (widths 2 and 4, same rate grid and two seeds),
+the peer baseline still produced no configuration that beat copy on
+both validation slices.
+
+**Structured Wikipedia follow-up.** Use width 6 or 10 and reboot every
+byte. Pin the transition and STOP logits: inject $256x_t/m$ into the
+clock modulo 256 for $m=4$ or $8$. Each update subtracts $256/m$ from the
+clock and advances a one-hot state register. STOP selects register
+$x_t\bmod m$. Exhaustively checked all 256 inputs for both widths. Only
+the eight readout bits per register can learn; each starts at probability
+one half. Keep the same 8,192 training targets, use a cap of 7 and 128
+evaluation lanes, and try the peer baseline at rates 0.01, 0.03, and
+0.1. At 0.03, width 6 averaged **2.21924** and **2.23730**, and width 10
+averaged **2.16016** and **2.21436** on the two validation splits. Both
+beat copy and the training-set bitwise-majority byte in both seeds.
+
+Confirm width 10 and Adam 0.03 with seeds 2 and 3 on two slices held out
+from this sweep, `[1025:2050)` and `[100001:104098)`. The original online
+gradient averaged **2.27588** and **2.45776** wrong bits per byte, versus
+**2.34863** and **2.50610** for the majority byte and **2.85352** and
+**2.90649** for copy. The peer baseline averaged **2.29443** and
+**2.45728**. Each estimator beat both baselines separately in each seed
+on both slices, with 100% coverage. This shows learned next-byte
+information from the low three input bits on these slices. The frozen
+routing was hand-designed, so this does not show that dense training
+learned how to route or use longer history.
+
+**Conclusion.** The existing gradient can learn the synthetic rule and
+the structured Wikipedia readout. The peer baseline reduced gradient
+variance in the toy check but did not improve the dense Wikipedia
+comparison. The default dense training rule and configuration are
+unchanged.
+
+**Repeat.** Use `output/wiki-history-lr-20261211/prefix.txt` from the
+December 1 English Wikipedia snapshot (SHA-256 below in the [dense
+pilot](#2026-12-12--dense-width-32-learning-rate-pilot)). The local drivers
+and raw results are in `output/small-state-20261216/`.
+
+```sh
+cd output/small-state-20261216
+uv run --locked --no-sync python sweep.py times3 --targets 4096 --seeds 0 1 \
+  --cap 2 --restart 1
+uv run --locked --no-sync python sweep.py wikipedia --seeds 0 1
+uv run --locked --no-sync python check_gradient.py
+uv run --locked --no-sync python sweep.py wikipedia --widths 2 4 --seeds 0 1 \
+  --estimator peer
+uv run --locked --no-sync python sweep.py wikipedia --widths 6 10 \
+  --rates 0.01 0.03 0.1 --seeds 0 1 --init residue --estimator peer \
+  --cap 7 --restart 1 --eval-lanes 128
+for estimator in online peer; do
+  uv run --locked --no-sync python sweep.py wikipedia --widths 10 \
+    --rates 0.03 --seeds 2 3 --init residue --estimator "$estimator" \
+    --cap 7 --restart 1 --eval-lanes 128 --confirm
+done
+```
+
 ## 2026-12-12 — Learning-rate grids until validation changes
 
 **Question.** At what tested rate does the dense width-32 ensemble
