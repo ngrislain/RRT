@@ -5,3 +5,5 @@ __pycache__/
 /.cache/
 dist/
 output/
+
+.DS_Store
