@@ -109,7 +109,7 @@ e_{i,t} &= (1-M_{i,t})e_{i,t-1}+z_{i,t},\\
 \end{aligned}
 $$
 
-![Three ticks show how to sum the draw scores and use the eligibility trace, reward, and baseline to compute a gradient contribution.](training/figures/score-credit.svg)
+![Three ticks show how to sum the draw scores and use the eligibility trace, reward, and baseline to compute a gradient contribution.](figures/score-credit.svg)
 
 ## Moving averages and logit updates
 

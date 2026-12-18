@@ -24,7 +24,7 @@ so it does not require division or an invertible matrix. See
 - $u_t,v_t \in R^{1 \times N}$ are the stopping and output rows. The scalar
   $s \in R$ is the designated `STOP` byte; $y_t \in R$ is the emitted byte.
 
-![Flow of one input step: add input and reward, test the state, apply the next sampled matrix on failure, and emit on success.](architecture/figures/input-step.svg)
+![Flow of one input step: add input and reward, test the state, apply the next sampled matrix on failure, and emit on success.](figures/input-step.svg)
 
 *Figure 1. The stopping test runs before the first multiplication and after
 each subsequent multiplication.*
@@ -190,7 +190,7 @@ nonzero modulo 256. One multiplication sets $h=2k-a-b$ and $g=k=1$,
 so the new test value is $a+b-2k+(2k-a-b)=0$. The output row can now
 select $g=\operatorname{NAND}(a,b)$.
 
-![NAND from the stopping test: both bits set gives zero multiplications and output zero; all other cases give one multiplication and output one.](architecture/figures/nand-from-stop.svg)
+![NAND from the stopping test: both bits set gives zero multiplications and output zero; all other cases give one multiplication and output one.](figures/nand-from-stop.svg)
 
 *Figure 2. The test determines whether the output byte remains at zero or is
 set to one by the matrix.*
