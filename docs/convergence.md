@@ -79,7 +79,7 @@ $8-1=7$. The next tick receives `0x42`. At evaluation time the ensemble
 votes bit by bit among emitting lanes. Its Hamming loss is a separate
 metric: training rewards the individual lanes.
 
-![A forecast of 0x40 is scored against 0x42, and the observed 0x42 becomes the next training input.](training/figures/next-byte.svg)
+![A forecast of 0x40 is scored against 0x42, and the observed 0x42 becomes the next training input.](figures/next-byte.svg)
 
 Before each tick after the first stream tick, lane $i$ reboots if its
 reboot flag $M_{i,t}$ is one. Flags are independent coins with
@@ -108,7 +108,7 @@ weight is $w_{i,t}=\gamma^{t-\ell_{i,t}}$, with $0^0=1$. For example, at
 $\gamma=1/2$, a segment starting at tick 2 has weights $1,1/2,1/4$ at
 ticks 2, 3, and 4.
 
-![Two lanes in a five-tick block. A boot at tick 2 in the first lane and tick 3 in the second starts a new credit segment and resets its discount age.](convergence/figures/credit-segments.svg)
+![Two lanes in a five-tick block. A boot at tick 2 in the first lane and tick 3 in the second starts a new credit segment and resets its discount age.](figures/credit-segments.svg)
 
 ## From a sampled bit to REINFORCE
 
@@ -283,7 +283,7 @@ minimizing optimizer: decreasing negative reward increases reward.
 [`OnlineTrainer`](../src/rrt/online.py) then clears the traces and
 discount ages for the next block. Surviving lanes keep their byte state.
 
-![Three draws build a trace of 0.5, 1, then 0.5. On the third tick the reward multiplies the trace and the baseline multiplies only the current score.](training/figures/score-credit.svg)
+![Three draws build a trace of 0.5, 1, then 0.5. On the third tick the reward multiplies the trace and the baseline multiplies only the current score.](figures/score-credit.svg)
 
 ### Worked example: a reward that depends on two draws
 
