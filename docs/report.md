@@ -586,7 +586,7 @@ byte alphabet make that average finite. The uniform estimator bound
 above gives a bounded second moment. The objective's second derivative
 is the expected reward-weighted sum of a score outer product and the
 score's derivative; see the
-[Hessian derivation](research-notes.md#infinite-discount-and-the-truncation-error).
+[Hessian derivation](research/discounted-fresh-start.md#smoothness-and-the-gradient).
 In a fixed-length window both terms are bounded uniformly, which
 gives a Lipschitz gradient.
 
@@ -826,10 +826,9 @@ and commands.
 
 # Research notes
 
-The companion [research notes](research-notes.md) derive whole-reboot-cycle
-and discounted fresh-start estimators. They also cover variance reduction,
-logit regularization, and proposals for exact readouts, adaptive lanes,
-rollout reuse, and state growth.
+The [research notes index](research/README.md) links individual notes on
+whole-reboot-cycle and discounted fresh-start estimators, variance
+reduction, logit regularization, and model and rollout extensions.
 
 # Conclusion
 

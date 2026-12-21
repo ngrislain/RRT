@@ -17,20 +17,20 @@ uses a learned value function and generalized advantage estimation.
 - **REINFORCE** averages $\hat A\nabla_\theta\log\pi_\theta(a\mid s)$ over
   actions sampled from the current policy. After updating, it collects
   fresh samples for the next update.
-- **PPO-Clip** freezes the sampling policy $\theta_{\rm old}$ and the
+- **PPO-Clip** freezes the sampling policy $\theta_{\mathrm{old}}$ and the
   advantages for a batch. During multiple passes over that batch, it
   recomputes the new likelihood of each recorded action and maximizes
 
   $$
   \begin{aligned}
-  r(\theta) &= \frac{\pi_\theta(a\mid s)}{\pi_{\theta_{\rm old}}(a\mid s)},\\
-  L_{\rm clip}(\theta) &= \mathbb E_{\rm batch}\big[
+  r(\theta) &= \frac{\pi_\theta(a\mid s)}{\pi_{\theta_{\mathrm{old}}}(a\mid s)},\\
+  L_{\mathrm{clip}}(\theta) &= \mathbb E_{\mathrm{batch}}\big[
     \min(r(\theta)\hat A,\ \operatorname{clip}(r(\theta),1-\epsilon,1+\epsilon)\hat A)
   \big].
   \end{aligned}
   $$
 
-At $\theta=\theta_{\rm old}$, $r=1$ and the PPO policy gradient equals
+At $\theta=\theta_{\mathrm{old}}$, $r=1$ and the PPO policy gradient equals
 REINFORCE's on the same samples with the same advantages and weights.
 With on-policy returns, a pre-action baseline, and the objective's
 discount weights, REINFORCE gives an unbiased reward-gradient estimate.
@@ -58,7 +58,7 @@ sample. For PPO, sum the log-probability differences across bits, then
 exponentiate and clip **one joint ratio per sampled vector**:
 
 $$
-r(\theta)=\exp\!\big(\ell_\theta(a\mid s)-\ell_{\theta_{\rm old}}(a\mid s)\big).
+r(\theta)=\exp\!\big(\ell_\theta(a\mid s)-\ell_{\theta_{\mathrm{old}}}(a\mid s)\big).
 $$
 
 If 100 sampled bit outcomes each become 1% more likely, the vector is

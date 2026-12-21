@@ -76,7 +76,8 @@ $$
 This handles the discontinuous reward without differentiating the
 indicator. For a Brownian rollout on a fixed grid, a stopped reward can
 similarly be a function of the vector of Gaussian increments, with the
-score taken under that vector's sampling law. At a first-passage time
-$\tau$, the normalized endpoint $W_\tau/\sqrt{\tau}$ is generally no
-longer standard normal; the fixed-grid Gaussian score does not apply to
-that endpoint.
+score taken under that vector's sampling law. At a
+[first-passage time](brownian-first-passage.md) $\tau$ for $W$ itself,
+the normalized endpoint $W_\tau/\sqrt{\tau}$ is generally no longer
+standard normal; the fixed-grid Gaussian score does not apply to that
+endpoint.

@@ -2,8 +2,8 @@
 
 - [RRT report](report.md): the illustrated byte-state model, complete
   block REINFORCE derivation and convergence analysis, and experiments.
-- [Research notes](research-notes.md): reboot-cycle credit, discounted
-  rollouts, variance reduction, and proposed training and model extensions.
+- [Research notes index](research/README.md): individual notes on long-horizon
+  credit, variance reduction, and proposed training and model extensions.
 - [Architecture](architecture.md): the byte-state recurrence, Bernoulli parameters,
   stopping semantics, expressivity proofs, and worked examples.
 - [Online training](training.md): independent lane cursors, the shared
@@ -13,10 +13,17 @@
 - [State growth](state-growth.md): choosing a starting width and migrating
   a checkpoint to a larger state while preserving its initial behavior.
 
-Run `make pdf` for the PDF editions of both documents, `make html`
-for the HTML editions, or `make docs` for all four files under
-`output/`. To build just the notes PDF, run `make output/research-notes.pdf`.
-The builds use Pandoc; PDF rendering also requires a LaTeX engine,
-and the illustrated report uses `rsvg-convert`.
-SVG figures use Arial with static sans-serif fallbacks because the
-macOS system font displaced labels in the exported PDF.
+From the repository root, run `make` to build the report and every
+research note as PDFs and export every page as HTML. Use `make pdf`
+or `make html` to build just one format. Only pages with YAML front
+matter are compiled to PDF. The outputs mirror the `docs/` tree under
+`output/`; for example, `make output/research/reboot-cycle-credit.pdf`
+builds just the reboot-cycle note.
+
+The builds use Pandoc; PDF rendering also needs a LaTeX engine.
+Keep shared figures in `docs/figures/`. A folder of notes can use its own
+`figures/` subfolder, such as `docs/research/figures/`. From a note in
+`docs/research/`, use `figures/name.svg` for a local figure or
+`../figures/name.svg` for a shared one.
+The illustrated report uses `rsvg-convert`; the SVGs use Arial with
+sans-serif fallbacks to keep labels positioned correctly in PDF exports.

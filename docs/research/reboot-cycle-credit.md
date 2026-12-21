@@ -8,8 +8,10 @@ carried into a block as fixed. A whole-cycle estimator instead keeps
 credit for the draws from boot onward. Consider one lane at fixed
 logits $\theta$ with a fixed cap $K$ on matrix updates per byte.
 
-Let $r_t$ be tick $t$'s reward and $z_t$ the sum of the log-probability
-scores of its coefficient draws, including the initial state at boot.
+Let $r_t$ be tick $t$'s reward. A coefficient bit $X$ drawn with
+probability $p_j=\sigma(\theta_j)$ contributes $X-p_j$ to score
+coordinate $j$. Let $z_t$ sum these scores for tick $t$, including the
+initial-state draws at boot.
 The prefix score is $e_t=\sum_{s=0}^t z_s$. Assume $|r_t|\leq R$ and
 at most $D=8(5N+KN^2)$ draws per tick at state width $N$, so that
 $\|e_t\|\leq D(t+1)$. Draw the source window independently of the
