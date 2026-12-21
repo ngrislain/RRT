@@ -1,4 +1,4 @@
-"""Fetch versioned UTF-8 corpora for byte-stream training."""
+"""Fetch or generate versioned UTF-8 corpora for byte-stream training."""
 
 from __future__ import annotations
 
@@ -41,8 +41,20 @@ _CORPORA = {
         9_847_101, 11_673_819,
     ),
 }
+_CYCLIC_PATTERNS = (b"ab", b"abc", b"aabb", b"aaaaab")
+_CYCLIC_ROWS = 1024
+_CYCLIC_COLUMNS = 72
 _CHUNK_SIZE = 1024 * 1024
 _WIKIMEDIA_HEADERS = {"User-Agent": "RRT corpus loader (https://github.com/ngrislain/rrt)"}
+
+
+def _write_cyclic(output: BinaryIO) -> None:
+    for row in range(_CYCLIC_ROWS):
+        pass_number, pattern_index = divmod(row, len(_CYCLIC_PATTERNS))
+        pattern = _CYCLIC_PATTERNS[pattern_index]
+        phase = pass_number % len(pattern)
+        cycle = pattern[phase:] + pattern[:phase]
+        output.write(cycle * (_CYCLIC_COLUMNS // len(cycle)) + b"\n")
 
 
 def _extract(corpus: _Corpus, language: str, output: BinaryIO) -> None:
@@ -121,12 +133,16 @@ def load_corpus(
     """Return a cached corpus path, or write raw bytes to stream without using the cache.
 
     The snapshot date selects the official Wikipedia dump; OPUS corpora are versioned separately.
-    With refresh, replace the cache file only after a successful download. Raise
+    The cyclic corpus is generated locally and is independent of language and snapshot.
+    With refresh, replace the cache file only after a successful extraction or generation. Raise
     ValueError for unsupported selections or corrupt downloads, and OSError for I/O failures.
     """
     if language not in ("en", "fr"):
         raise ValueError("language must be en (English) or fr (French)")
-    if name == "wikipedia":
+    if name == "cyclic":
+        filename = "cyclic-v1.txt"
+        expected_size = _CYCLIC_ROWS * (_CYCLIC_COLUMNS + 1)
+    elif name == "wikipedia":
         try:
             if datetime.strptime(snapshot, "%Y%m%d").strftime("%Y%m%d") != snapshot:
                 raise ValueError
@@ -136,13 +152,15 @@ def load_corpus(
         expected_size = None
     else:
         if name not in _CORPORA:
-            raise ValueError(f"corpus must be one of: wikipedia, {', '.join(_CORPORA)}")
+            raise ValueError(f"corpus must be one of: cyclic, wikipedia, {', '.join(_CORPORA)}")
         corpus = _CORPORA[name]
         filename = f"{corpus.name.lower()}-{corpus.version}-{language}.txt"
         expected_size = corpus.english_size if language == "en" else corpus.french_size
 
     def extract(output: BinaryIO) -> None:
-        if name == "wikipedia":
+        if name == "cyclic":
+            _write_cyclic(output)
+        elif name == "wikipedia":
             _extract_wikipedia(language, snapshot, output)
         else:
             _extract(_CORPORA[name], language, output)

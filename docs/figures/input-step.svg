@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 320" width="100%"
      role="img" aria-labelledby="title desc"
-     font-family="ui-sans-serif, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16">
+     font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif" font-size="16">
   <title id="title">One RRT input step</title>
   <desc id="desc">Add the weighted input byte and reward byte to the previous state. Test the
     resulting state. When the test fails, draw the next matrix, multiply the state, and test again.
@@ -37,17 +37,17 @@
   <circle cx="460" cy="154" r="2.6" fill="#475569"/>
 
   <g fill="#0f172a" text-anchor="middle">
-    <text x="116" y="104">Previous state Sₜ₋₁</text>
-    <text x="116" y="160">Input term bₜxₜ</text>
-    <text x="116" y="216">Reward term cₜrₜ</text>
+    <text x="116" y="104">Previous state S<tspan baseline-shift="sub" font-size="12">t−1</tspan></text>
+    <text x="116" y="160">Input term b<tspan baseline-shift="sub" font-size="12">t</tspan>x<tspan baseline-shift="sub" font-size="12">t</tspan></text>
+    <text x="116" y="216">Reward term c<tspan baseline-shift="sub" font-size="12">t</tspan>r<tspan baseline-shift="sub" font-size="12">t</tspan></text>
     <text x="344" y="148" font-weight="700">Add terms</text>
-    <text x="344" y="170" font-size="15">W = Sₜ₋₁ + bₜxₜ + cₜrₜ</text>
+    <text x="344" y="170" font-size="15">W = S<tspan baseline-shift="sub" font-size="11">t−1</tspan> + b<tspan baseline-shift="sub" font-size="11">t</tspan>x<tspan baseline-shift="sub" font-size="11">t</tspan> + c<tspan baseline-shift="sub" font-size="11">t</tspan>r<tspan baseline-shift="sub" font-size="11">t</tspan></text>
     <text x="564" y="148" fill="#1e3a8a" font-weight="700">Stopping test</text>
-    <text x="564" y="170">uₜW = s?</text>
+    <text x="564" y="170">u<tspan baseline-shift="sub" font-size="12">t</tspan>W = s?</text>
     <text x="564" y="257" font-size="15" font-weight="700">Draw and multiply</text>
     <text x="564" y="278" font-size="15">W ← A<tspan baseline-shift="sub" font-size="13">t,i</tspan> W</text>
     <text x="772" y="148" font-weight="700">Carry and emit</text>
-    <text x="772" y="170" font-size="15">Sₜ = W, yₜ = vₜW</text>
+    <text x="772" y="170" font-size="15">S<tspan baseline-shift="sub" font-size="11">t</tspan> = W, y<tspan baseline-shift="sub" font-size="11">t</tspan> = v<tspan baseline-shift="sub" font-size="11">t</tspan>W</text>
   </g>
   <g fill="#475569" font-size="14" font-weight="600">
     <text x="667" y="143" text-anchor="middle">yes</text>

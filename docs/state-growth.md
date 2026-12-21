@@ -114,15 +114,11 @@ even on a step with zero current score.
 
 ## Migrate a checkpoint at an optimizer boundary
 
-- **Choose the boundary.** Use a snapshot just after an optimizer update,
-  when block credit has been cleared. If the available checkpoint is
-  mid-block, either apply its pending update in the old shape before
-  migrating or explicitly discard the partial block. Those choices
-  produce different starting weights; a block boundary avoids the choice.
+- **Choose the boundary.** Use a snapshot after a completed optimizer
+  block so the logits include all credit for the consumed bytes.
 - **Carry the stream and lanes.** Preserve the consumed-byte cursor, last
   byte, schedule position, existing lane states, idle flags, feedback bytes,
-  and reward baselines. Append zero coordinates to each lane state and
-  allocate empty traces and score accumulators at the new shapes. Restart
+  and reward baselines. Append zero coordinates to each lane state. Restart
   from the same corpus and saved byte position. Change lane count in a
   separate experiment so the effect of added state is measurable.
 - **Choose how to initialize Adam.** Resetting Adam for the widened model
@@ -134,5 +130,5 @@ even on a step with zero current score.
   and any fixed-bit masks with the migrated state. Check predictions,
   `STOP` times, and timeouts using paired draws before training on the
   new connections. Then compare held-out prediction error, coverage, and
-  bytes per second before expanding again. At fixed lane count, doubling
-  the width roughly quadruples dense matrix work and eligibility memory.
+   bytes per second before expanding again. At fixed lane count, doubling
+   the width roughly quadruples dense matrix work and stored matrix scores.

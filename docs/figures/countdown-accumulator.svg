@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 322" width="100%"
+     role="img" aria-labelledby="title desc"
+     font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif" font-size="16">
+  <title id="title">Two input steps of the three-byte accumulator</title>
+  <desc id="desc">On step one, input 3 and feedback 2 give state (5, 0, 1).
+    Each update decrements the countdown and increments the sum. After five
+    updates the state is (0, 5, 1) and the machine emits 5. On step two,
+    input 254 and feedback 2 add zero modulo 256, so the machine emits 5
+    again without updating the state.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7"
+            markerHeight="7" orient="auto">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <rect x="1" y="1" width="878" height="320" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="28" y="41" fill="#0f172a" font-size="24" font-weight="700">Countdown and running sum</text>
+  <text x="28" y="75" fill="#0f172a" font-weight="700">Step 1: input 3 and feedback 2</text>
+  <text x="852" y="75" fill="#475569" text-anchor="end">State: (countdown, sum, one)</text>
+
+  <g fill="#f8fafc" stroke="#94a3b8">
+    <rect x="28" y="92" width="114" height="62" rx="8"/>
+    <rect x="170" y="92" width="114" height="62" rx="8"/>
+    <rect x="312" y="92" width="114" height="62" rx="8"/>
+    <rect x="454" y="92" width="114" height="62" rx="8"/>
+    <rect x="596" y="92" width="114" height="62" rx="8"/>
+    <rect x="28" y="242" width="242" height="52" rx="8"/>
+    <rect x="332" y="242" width="216" height="52" rx="8"/>
+  </g>
+  <g fill="#eff6ff" stroke="#2563eb" stroke-width="2">
+    <rect x="738" y="92" width="114" height="62" rx="8"/>
+    <rect x="610" y="242" width="242" height="52" rx="8"/>
+  </g>
+  <g fill="none" stroke="#475569" stroke-width="1.6" marker-end="url(#arrow)">
+    <path d="M143 123 H167"/>
+    <path d="M285 123 H309"/>
+    <path d="M427 123 H451"/>
+    <path d="M569 123 H593"/>
+    <path d="M711 123 H735"/>
+    <path d="M271 268 H329"/>
+    <path d="M549 268 H607"/>
+  </g>
+
+  <g fill="#475569" font-size="14" text-anchor="middle">
+    <text x="85" y="115">After injection</text>
+    <text x="227" y="115">Update 1</text>
+    <text x="369" y="115">Update 2</text>
+    <text x="511" y="115">Update 3</text>
+    <text x="653" y="115">Update 4</text>
+    <text x="795" y="115" fill="#1e3a8a">Update 5</text>
+  </g>
+  <g fill="#0f172a" font-size="18" font-weight="700" text-anchor="middle">
+    <text x="85" y="139">(5, 0, 1)</text>
+    <text x="227" y="139">(4, 1, 1)</text>
+    <text x="369" y="139">(3, 2, 1)</text>
+    <text x="511" y="139">(2, 3, 1)</text>
+    <text x="653" y="139">(1, 4, 1)</text>
+    <text x="795" y="139" fill="#1e3a8a">(0, 5, 1)</text>
+  </g>
+  <text x="852" y="179" fill="#1e3a8a" font-weight="700" text-anchor="end">First zero countdown: emit 5</text>
+  <path d="M28 195 H852" fill="none" stroke="#cbd5e1"/>
+
+  <text x="28" y="225" fill="#0f172a" font-weight="700">Step 2: input 254 and feedback 2</text>
+  <g fill="#0f172a" text-anchor="middle">
+    <text x="149" y="274">254 + 2 ≡ 0 (mod 256)</text>
+    <text x="440" y="274">Injected state (0, 5, 1)</text>
+    <text x="731" y="274" fill="#1e3a8a" font-weight="700">Emit 5 with no updates</text>
+  </g>
+</svg>

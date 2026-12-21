@@ -6,13 +6,12 @@
 
 - `rrt data` streams or caches English and French article dumps from
   Wikimedia and smaller sentence corpora from OPUS.
-- `rrt train --input -` consumes sequential batches from stdin; file
-  inputs are memory-mapped. `--until-eof` trains on the entire stdin stream.
-- Training progress and TensorBoard report the reward per emitted byte and
-  the mean sequence return.
-- `rrt online` maintains independent lanes on one byte stream, with
-  REINFORCE eligibility traces and scheduled matrix caps and reboot rates.
-  The default is 32 lanes with a 256-byte state per lane.
+- `rrt data --corpus cyclic` generates a local, reproducible corpus with
+  a repeating character pattern on each row.
+- `rrt online` buffers optimizer blocks so lanes advance independently
+  on one stream. The first lane to finish leaves up to 32 matrix rounds
+  within the shared deadline. The default is 32 lanes with a 256-byte
+  state per lane.
 - Online training saves resumable checkpoints periodically and on Ctrl-C,
   controlled by `[online].checkpoint_every`.
 - Online training can log validation and test loss on separate byte files,
@@ -20,15 +19,17 @@
 
 ### Changed
 
-- Online training uses compiled Torch row tiles and reward reduction with
-  autograd disabled. Progress and TensorBoard log every ten scored bytes
+- Online training is the only training mode. It requires compiled GPU
+  execution and selects CUDA, then MPS, automatically.
+- Online training uses compiled row tiles and joint score accumulation
+  with autograd disabled. Progress and TensorBoard log every ten scored bytes
   by default.
 - `rrt online` writes one resumable checkpoint to `--output`. `--resume`
   reads the starting checkpoint without changing it, including legacy
   `.resume.pt` files.
 - Fresh models use a sparse near-identity and copy-readout initialization,
   with separate configurable bit-flip probabilities for each tensor.
-- Fresh online and fixed-window runs default to an Adam learning rate of `0.1`.
+- Fresh runs default to an Adam learning rate of `0.1`.
 - Passing training flags without a subcommand selects `rrt online`.
 
 ## [0.2.0] — 2026-12-07

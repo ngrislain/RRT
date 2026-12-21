@@ -10,7 +10,7 @@ from torch import Tensor
 
 from .online import OnlineState
 
-_FORMAT = "rrt-online-v1"
+_FORMAT = "rrt-online-v2"
 
 
 class OnlineCheckpoint(TypedDict):
@@ -25,22 +25,24 @@ class OnlineCheckpoint(TypedDict):
     last_byte: int
 
 
-def load_online_checkpoint(path: Path) -> OnlineCheckpoint:
-    """Load a tensor-only snapshot on CPU before restoring the training device."""
+def load_online_checkpoint(path: Path) -> tuple[OnlineCheckpoint, int]:
+    """Read a snapshot and count the targets with unapplied legacy credit."""
     checkpoint = torch.load(path, map_location="cpu", weights_only=True)
-    if not isinstance(checkpoint, dict) or checkpoint.get("format") != _FORMAT:
+    if not isinstance(checkpoint, dict) or checkpoint.get("format") not in (_FORMAT, "rrt-online-v1"):
         raise ValueError(
             f"{path} is not a resumable online checkpoint; "
-            "use an online --output checkpoint or a legacy .resume.pt file"
+            "use a checkpoint produced by online training"
         )
     model = checkpoint["model"]
     if "logits.A" not in model:
         raise ValueError(f"{path} does not contain matrix logits; use a dense RRT checkpoint")
-    return OnlineCheckpoint(
+    trainer = checkpoint["trainer"]
+    snapshot = OnlineCheckpoint(
         model=model, optimizer=checkpoint["optimizer"],
-        trainer=checkpoint["trainer"], settings=checkpoint["settings"],
+        trainer=trainer, settings=checkpoint["settings"],
         device=checkpoint["device"], source=checkpoint["source"], last_byte=checkpoint["last_byte"],
     )
+    return snapshot, trainer.get("block_ticks", 0)
 
 
 def save_online_checkpoint(

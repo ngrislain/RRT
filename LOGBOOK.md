@@ -1,5 +1,116 @@
 # RRT experiment log
 
+Commands and defaults below describe the tested revisions. The current
+training interface is documented in [the training guide](docs/training.md).
+
+## 2026-12-19 — Buffered online lane deadlines
+
+**Question.** Can lanes advance through buffered windows independently,
+and which relative deadline makes better use of the batched computation?
+
+**Setup.** Compiled CPU runs on Apple silicon, PyTorch 2.15, one Torch
+thread, state widths 2, 4, and 8, and 16 lanes. Train with Adam 0.03 on
+repeated `aaaaab`, seeds 0–2, and 32 blocks of 16 targets per run after
+four warm-up blocks on a separate trainer. The scheduled cap was four
+per byte (64 hard matrix rounds per buffered block), with reboot
+probability `1/8`. Test default initialization and a stopping-row
+stress condition (`eps_u = 0.06`). Both buffered prototypes used the
+same joint-score estimator. A shorter sweep used eight blocks and
+selected the best tested setting of each deadline for this comparison.
+
+**Result.** With a 12-round grace period after the first finish, the mean
+was **2.28 ms/block**, **21.15** matrix rounds per block, **72.2%** lane
+coverage, and **1.237** ensemble wrong bits per target. The alternative
+byte-lag prototype's best tested setting averaged **3.51 ms/block**,
+**35.31** rounds, **61.4%** lane coverage, and **1.776** wrong bits.
+The original byte-at-a-time trainer averaged **6.08 ms/block**, with
+**83.3%** lane coverage and **1.127** wrong bits. These are averages over
+widths, seeds, and both initialization conditions. A matrix round
+launches batched work, so fewer rounds need not mean fewer actual lane
+draws: the two buffered modes used 17.23 and 15.74 draws per target,
+respectively.
+
+**Conclusion.** Keep matrix-round grace for buffered online training.
+It gave better accuracy and coverage at lower runtime than the
+alternative in this comparison. The byte-at-a-time baseline had higher
+coverage at higher runtime.
+The comparison does not measure GPU runtime or long-run convergence.
+Re-running the retained code reproduced the rewards, coverage, Hamming
+loss, and work counts in all six cases; the separate replay averaged
+3.20 ms per block.
+
+**Repeat.** The retained driver and raw metrics are in
+`output/buffered-deadline-20261219/`. Run the winner with:
+
+```sh
+uv run --locked --no-sync python output/buffered-deadline-20261219/benchmark.py \
+  --blocks 32
+```
+
+## 2026-12-19 — Exact gradient and dense learning on repeating bytes
+
+**Question.** Does the online REINFORCE estimator approach an exact
+reference at widths 2, 4, and 8, and does dense training learn `aaaaab`
+or `ab`?
+
+**Exact gradient check.** At commit `c76e831`, pin all logits except
+one matrix bit with probability $p=1/4$. In each width the same
+one-byte accumulator adds $Xx_t$ modulo 256, with $X$ sampled from
+that bit and one matrix update per target. Additional registers are
+inactive. Use `aaaaab` repeated five times (29 targets), with a fresh
+start and a reboot probability of `1/8` thereafter. Propagating the
+256 accumulator probabilities and their logit derivatives gives an
+exact reward gradient per target of **−0.185629**. The dynamic program
+also matched enumeration over 2,048 histories on the six-target prefix.
+
+Using 24 independent seeds per width and lane count, the production
+trainer's gradient RMSE fell at every increase in lanes. From 32 to
+2,048 lanes it went from **0.4433 to 0.0751** at width 2,
+**0.5126 to 0.0631** at width 4, and **0.6240 to 0.0800** at width 8.
+At 2,048 lanes, the means were −0.1911, −0.1891, and −0.1571,
+respectively, each within two standard errors of the exact reference.
+This checks one shared logit and its delayed credit, with the same
+recurrence padded to each width.
+
+**Dense training.** Start from the default template at each width and
+train all logits with the existing online estimator, eager CPU, 32
+lanes, 16-target blocks, cap 4, reboot probability `1/8`, and Hamming
+reward feedback. Use Adam at 0.03 and 0.1, seeds 0–2, and 6,144 targets
+from each periodic stream. Evaluate frozen models on 600 targets from
+the same period shifted by one byte, with 128 fresh lanes and seed
+20261219. Evaluate at 0, 384, 1,536 and 6,144 training targets.
+
+- **`aaaaab`:** All 18 runs stayed at **0.6667** ensemble wrong bits
+  per byte, equal to copying and above the **0.3333** for always
+  predicting `a`. No `b` target was predicted correctly at the end.
+  Every run improved mean lane reward, which is what the trainer
+  optimizes. Windowed gradient RMS at rate 0.03 went from **0.119 to
+  0.105** at width 2, **0.107 to 0.102** at width 4, and **0.066 to
+  0.067** at width 8. At rate 0.1 it rose at all widths from the first
+  to the last measurement.
+- **`ab`:** The best final run (width 2, rate 0.1, seed 1) scored
+  **1.3317** wrong bits per byte, better than copying (**2.0**) but
+  above either constant byte (**1.0**). No run correctly predicted a
+  `b` target in the final evaluation. All evaluations had full coverage.
+
+Gradient RMS is the root mean square across logits of the gradient
+passed to Adam, averaged over the last 24 blocks and then over seeds.
+The falling sampling error in the frozen check is consistent with
+convergence to its exact gradient. These dense runs show neither
+gradients tending to zero nor successful learning of either period
+within the tested budget.
+
+**Repeat.** The driver and raw results are in
+`output/pattern-gradients-20261219/`. The sequences are generated in the
+driver; no external dataset is used.
+
+```sh
+cd output/pattern-gradients-20261219
+uv run --locked --no-sync python probe.py exact > exact.jsonl
+uv run --locked --no-sync python probe.py aaaaab > aaaaab.jsonl
+uv run --locked --no-sync python probe.py ab > ab.jsonl
+```
+
 ## 2026-12-16 — Small-state online next-byte learning
 
 **Question.** Can a small dense RRT learn a next-byte rule, and does the

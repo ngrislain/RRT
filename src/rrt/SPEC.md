@@ -1,71 +1,58 @@
 # RRT training contract
 
-**S1 — Byte rollouts.** `RRT.estimate` accepts a nonempty `uint8` tensor
-of shape `(batch, sequence_length)` on the model's device, with at least
-two bytes per sequence. Width is between 1 and 32,768, and the stop value
-is a byte. Each sequence samples its own initial state and coefficient
-bits. Parameters are shared across draws within each object family.
+**S1 — Byte rollouts.** `OnlineTrainer.score_block` accepts one observed
+input byte followed by one to `block_size` targets. Width is between 1
+and 32,768, and the stop value is a byte. Lanes sample their own initial
+state and coefficient bits from shared logits.
 
-**S2 — Stopping and loss.** Check the stop row before the first matrix
-draw and after each update, including the last allowed update. A timeout
-ends that sequence, charges for all remaining targets, and contributes
-no later draws or prediction metrics. Successful steps use bitwise
-Hamming distance to the next byte. Delayed Hamming feedback is optional.
+**S2 — Stopping and reward.** Check the stop row before the first matrix
+draw and after each update, including the last allowed update. An emitted
+byte earns one point per matching bit. A timed-out lane receives one
+penalty (S13). Delayed Hamming feedback is optional.
 
-**S3 — Gradients.** Return the batch mean of the REINFORCE gradient
-estimate with one score per sampled bit. Accumulate prefix scores in
-place and subtract a leave-one-out cost baseline for batches with more
-than one independent rollout. `train_batch` takes an optimizer descent
-step using those gradients. RRT logits have autograd tracking disabled.
+**S3 — Gradients.** Sum the Bernoulli scores of the bits used by all lanes.
+Multiply by the block's baseline-adjusted weighted reward, normalize by
+lanes and targets, and supply the negative gradient to Adam. The logits
+have autograd tracking disabled.
 
-**S4 — Backends.** The CLI compiles the PyTorch matrix draw, update,
-score accumulation, and stop check; eager mode uses the same update and
-seeded draws. The experimental Triton backend in the Python API requires
-CUDA and fuses matrix sampling, application, and score accumulation at
-widths up to 1,024.
-The two implementations need not give identical random draws for the
-same seed.
+**S4 — GPU execution.** The CLI selects CUDA, then MPS, automatically and
+compiles the rollout kernels. It fails if neither device is available, if
+the compiler is disabled, or if MPS CPU fallback is enabled on MPS.
 
-**S5 — CLI.** `rrt train` samples raw overlapping byte windows from a
-memory-mapped file or a built-in corpus. `--input -` reads sequential
-non-overlapping windows from stdin, at most one batch at a time. Premature
-EOF prevents checkpoint creation for fixed-step runs. `--until-eof`
-trains on all complete windows, including a partial final batch. Flags
-override `RRT_*` environment variables, then `rrt.toml`,
-then packaged defaults. `rrt train` and `rrt online` default to an Adam
-learning rate of `0.1` for fresh runs. A missing corpus is prompted for only
-in a terminal unless prompting is disabled; non-interactive invocations use
-the demo instead. A successful run saves the state dict, width, and
-stop byte to a new checkpoint path and writes per-update TensorBoard
-scalars in a new run directory, including mean sequence return and mean
-reward per emitted byte when a prediction exists. `rrt monitor` serves
-the shared log root on loopback.
+**S5 — CLI.** `rrt online` reads a file or stdin (`--input -`) through
+EOF or `--max-bytes`. It scores even a short final block. Flags override
+`RRT_*` environment variables, then `rrt.toml`, then packaged defaults.
+The Adam learning rate defaults to `0.1`. A missing input is prompted for
+only at a terminal unless prompting is disabled; otherwise the demo is
+used. Training saves to a new checkpoint path and writes TensorBoard
+metrics in a fresh run directory. `rrt monitor` serves the shared log root
+on loopback.
 
-**S6 — Corpus data.** `rrt data` fetches official dated Wikipedia dumps or
-the pinned OPUS Wikipedia and Tatoeba sentence corpora in English (`en`)
-or French (`fr`). For official dumps, it incrementally extracts UTF-8
+**S6 — Corpus data.** `rrt data --corpus cyclic` generates 1,024
+newline-terminated rows locally. Each row contains 72 ASCII characters
+formed by repeating a rotation of `ab`, `abc`, `aabb`, or `aaaaab`.
+The patterns cycle in that order; each subsequent use rotates its pattern
+one character to the left. The bytes do not depend on language or snapshot.
+`rrt data` also fetches official dated Wikipedia dumps or the pinned OPUS
+Wikipedia and Tatoeba corpora in English (`en`) or French (`fr`).
+For official dumps, it incrementally extracts UTF-8
 non-redirect article bodies with wiki markup and verifies the archive at
 EOF. For OPUS, it verifies the archive before preserving the selected
 member byte for byte. By default, it prints the versioned file path in
 `.cache/data` and reuses a matching cache file. `--refresh` atomically
-replaces the file after a successful download. `--no-cache` writes to
+replaces the file after successful generation or extraction. `--no-cache` writes to
 stdout without reading or writing the cache. S5 configuration precedence
 also applies to data settings.
 
-**S7 — Online rollout and credit.** `OnlineTrainer.predict` consumes one
-observed byte and returns a majority-vote prediction or abstains. `score`
-consumes the next real byte and credits the pending forecast. All lanes
-boot initially; after that they independently reboot at the scheduled
-rate. Each live lane gets its own scheduled matrix cap. A timed-out lane
-is penalized once and idles until reboot. Eligibility traces clear on
-reboots and fixed-logit optimizer block boundaries. Discounting starts
-at one on each such boundary. The baseline uses past rewards and
-subtracts from the current draw score. `finish` applies the last
-partial block without scoring an unmatched forecast.
+**S7 — Online rollout and credit.** All lanes boot initially; after that
+they independently reboot at the scheduled rate. A timed-out lane idles
+until a reboot in a later block. Discounting counts bytes from the most
+recent reboot flag or the block start. The joint score is weighted by
+the summed reward less the pre-block per-lane baselines. Ensemble
+predictions use bitwise majority of emitters, with ties resolved to zero.
 
-**S8 — Online CLI.** `rrt online` reads a file or stdin byte by byte up
-to EOF or `--max-bytes`. Training flags without a subcommand select
-online mode; `rrt` without arguments prints help. Online mode accepts
+**S8 — Schedules.** Training flags without a subcommand select online
+training; `rrt` without arguments prints help. Online training accepts
 constants or increasing `byte:value` milestones starting at zero for
 `--max-updates` and `--restart-probability`. Rates must lie in `(0, 1]`;
 caps can be zero.
@@ -74,22 +61,20 @@ The command uses S5 configuration precedence and checkpoint safety, and
 logs online metrics and active schedules to TensorBoard every ten scored
 bytes by default.
 
-**S9 — Online checkpoints.** `rrt online` uses an unused output path for
-its only checkpoint. It saves every `--checkpoint-every`
-scored bytes (default 1,000) and at the last scored boundary on completion
+**S9 — Online checkpoints.** `rrt online` uses an unused output path and
+saves at the first completed block after each `--checkpoint-every` interval
+(default 1,000 scored bytes) and at the last scored boundary on completion
 or Ctrl-C. Writes atomically preserve the previous snapshot until complete.
-`--resume` reads a dense-model checkpoint, including legacy `*.resume.pt`
-files, without modifying it. It restores logits, Adam, generator, lanes,
-partial-block credit, schedules, and the input cursor on the original device type.
-Stopping at a partial block leaves its credit pending in the checkpoint.
-Stdin resumes by replaying from the beginning and skipping the already
-processed bytes.
+`--resume` restores logits, Adam, generator, carried lane state, schedules,
+and input position without modifying the starting checkpoint. The selected
+GPU type must match the saved type. Stdin resumes by replaying from the
+beginning. If an older snapshot holds unfinished credit, resume starts at
+the saved input position from its saved logits and reports the discarded
+credit.
 
-**S10 — Compiled online score accumulation.** A matrix update samples
-row tiles using the pre-update vector, then checks `STOP` on the assembled
-state. The trainer retains one eligibility trace per lane and reduces
-the pre-draw baseline correction across lanes as it samples. Scoring
-uses that correction only after observing the target.
+**S10 — Compiled online score accumulation.** Each row tile uses the
+pre-update vector, and `STOP` is checked on the assembled state. Compiled
+rollout kernels sum the actual draw scores across lanes for each logit.
 
 **S11 — Initialization.** Fresh models sample near a deterministic byte
 template. A template bit of zero gives probability `eps`; a one gives
@@ -109,3 +94,19 @@ and lane-reboot boundaries as training. Evaluate on entry, at configured
 scored-byte intervals, and on normal completion, without modifying the
 training state. Log mean ensemble Hamming loss (eight errors for
 abstention), coverage, and the previous-byte loss.
+
+**S13 — Buffered online deadlines.** Optimizer windows have at most
+`--block-size` targets. Each lane
+advances its own input cursor at `STOP` and uses only the observed
+input and already-scored feedback for its next forecast. Every
+parallel round can apply one fresh matrix per waiting lane. The sum
+of the window's scheduled caps bounds the matrix rounds. The first
+lane to finish the window reduces the remaining budget to at most 32
+matrix rounds. Initial stops can still emit without
+a matrix at the deadline. A lane unfinished when it needs more work
+gets one timeout penalty at its first missing target; later targets
+earn zero, and that lane idles until reboot. No predictions beyond
+the window enter the objective. Adam receives the joint history's
+score times the baseline-adjusted sum of weighted rewards per lane
+and target. Checkpoints and periodic evaluation occur at completed
+window boundaries, including a final short window.

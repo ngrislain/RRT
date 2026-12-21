@@ -1,8 +1,7 @@
-[train]
-width = 8
-steps = 30
-batch_size = 16
-sequence_length = 9
+[online]
+width = 256
+lanes = 32
+block_size = 64
 max_updates = 4
 stop = 0
 eps_s0 = "auto"
@@ -15,15 +14,6 @@ learning_rate = 0.1
 timeout_penalty = 1.0
 feedback = "none"
 seed = 0
-backend = "torch"
-device = "auto"
-output = "output/rrt.pt"
-
-[online]
-width = 256
-lanes = 32
-block_size = 64
-max_updates = 4
 restart_probability = 0.015625
 discount = 1.0
 baseline_decay = 0.95

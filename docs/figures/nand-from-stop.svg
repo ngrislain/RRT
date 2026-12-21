@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 820 264" width="100%"
      role="img" aria-labelledby="title desc"
-     font-family="ui-sans-serif, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16">
+     font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif" font-size="16">
   <title id="title">NAND from a stopping test</title>
   <desc id="desc">Both paths start with scratch and output bytes equal to zero. When both input
     bits are one, the initial test passes and the output stays zero. For every other input pair,
@@ -23,7 +23,7 @@
     <text x="442" y="176">Multiply once, then stop.</text>
   </g>
   <g fill="#0f172a" font-weight="700">
-    <text x="48" y="216">nₜ = 0, output g = 0</text>
-    <text x="442" y="216">nₜ = 1, output g = 1</text>
+    <text x="48" y="216">n<tspan baseline-shift="sub" font-size="12">t</tspan> = 0, output g = 0</text>
+    <text x="442" y="216">n<tspan baseline-shift="sub" font-size="12">t</tspan> = 1, output g = 1</text>
   </g>
 </svg>

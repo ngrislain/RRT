@@ -1,15 +1,15 @@
-"""Predict and update on one observed byte at a time with renewal traces."""
+"""Train independent online lanes on buffered windows with a shared deadline."""
 
 import math
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import partial
 from typing import Generic, TypedDict, TypeVar
 
 import torch
 from torch import Tensor
 
-from .training import RRT, _apply_scores, _Rollout, _row_times_state
+from ._buffered import BufferedScheduler
+from .training import RRT
 
 _Number = TypeVar("_Number", int, float)
 
@@ -63,6 +63,7 @@ class OnlineReport:
     matrix_draws: int
     max_updates: int
     restart_probability: float
+    block_rounds: int | None = None
 
 
 @dataclass(frozen=True)
@@ -75,40 +76,15 @@ class OnlineEvaluation:
     targets: int
 
 
-@dataclass(frozen=True)
-class _Pending:
-    output: Tensor
-    timed_out: Tensor
-    count: int
-    prediction: int | None
-    timeouts: int
-    reboots: int
-    matrix_draws: int
-    cap: int
-    restart_probability: float
-
-
 class OnlineState(TypedDict):
-    """State at a scored-byte boundary, excluding model and optimizer weights."""
+    """Carried state at a block boundary, excluding model and optimizer weights."""
 
     state: Tensor
     alive: Tensor
     feedback_byte: Tensor
     baseline: Tensor
-    weight: Tensor
-    traces: dict[str, Tensor]
-    gradients: dict[str, Tensor]
     generator: Tensor
     scored: int
-    block_ticks: int
-
-
-def _broadcast(values: Tensor, tensor: Tensor) -> Tensor:
-    return values.reshape((-1,) + (1,) * (tensor.ndim - 1))
-
-
-def _credit(gradient: Tensor, trace: Tensor, correction: Tensor, earned: Tensor) -> None:
-    gradient.add_((trace * _broadcast(earned, trace)).sum(0) - correction)
 
 
 class OnlineTrainer:
@@ -128,7 +104,6 @@ class OnlineTrainer:
         baseline_decay: float = 0.95,
         timeout_penalty: float = 1.0,
         feedback: bool = False,
-        compiled: bool = False,
     ) -> None:
         if lanes < 1 or block_size < 1:
             raise ValueError("lanes and block size must be positive")
@@ -150,183 +125,92 @@ class OnlineTrainer:
         self.baseline_decay = baseline_decay
         self.timeout_penalty = timeout_penalty
         self.feedback = feedback
-        self._compiled = compiled
         self._generator = generator
         self._device = model.bit_weights.device
         self._probabilities = {name: p.detach().sigmoid() for name, p in model.logits.items()}
-        self._traces = {
-            name: p.new_zeros((lanes, *p.shape)) for name, p in self._probabilities.items()
-            if optimizer is not None
-        }
-        self._corrections = {name: torch.zeros_like(self._probabilities[name]) for name in self._traces}
-        self._gradients = {name: torch.zeros_like(correction) for name, correction in self._corrections.items()}
         # Bound matrix draw and reduction scratch space without changing the state width.
         bytes_per_row = lanes * model.width * 8 * self._probabilities["A"].element_size()
         rows = max(1, (128 * 2**20) // bytes_per_row)
-        self._tiles = tuple(slice(start, start + rows) for start in range(0, model.width, rows))
-        self._tile_kernel = (
-            torch.compile(self._apply_tile, fullgraph=True) if compiled else self._apply_tile
-        )
-        self._credit = (
-            torch.compile(_credit, fullgraph=True) if compiled and optimizer is not None else _credit
-        )
+        tiles = tuple(slice(start, start + rows) for start in range(0, model.width, rows))
+        self._buffered = BufferedScheduler(model, tiles)
         self._state = torch.zeros((lanes, model.width), dtype=torch.int32, device=self._device)
         self._alive = torch.zeros(lanes, dtype=torch.bool, device=self._device)
         self._feedback_byte = torch.zeros(lanes, dtype=torch.int32, device=self._device)
         self._baseline = torch.zeros(lanes, device=self._device)
-        self._weight = torch.ones_like(self._baseline)
-        self._pending: _Pending | None = None
         self._scored = 0
-        self._block_ticks = 0
-        self._closed = False
 
     @torch.no_grad()
-    def predict(self, byte: int) -> int | None:
-        """Consume an observed byte and predict the next; None means no lane stopped."""
-        if self._closed or self._pending is not None:
-            raise RuntimeError("predict requires an open stream with no unscored prediction")
-        if not 0 <= byte <= 255:
-            raise ValueError("the observed input must be a byte (0–255)")
-        cap = self.max_updates.at(self._scored)
-        rate = self.restart_probability.at(self._scored)
+    def score_block(self, data: bytes) -> list[OnlineReport]:
+        """Score a buffered window and, when training, apply one joint gradient update.
+
+        The first byte is the input for the first forecast. The other bytes
+        are observed targets. In successive windows, reuse the last target
+        as the next window's first input.
+        """
+        horizon = len(data) - 1
+        if not 1 <= horizon <= self.block_size:
+            raise ValueError("a buffered window must have between 1 and block_size targets")
+        caps = [self.max_updates.at(self._scored + offset) for offset in range(horizon)]
+        rates = [self.restart_probability.at(self._scored + offset) for offset in range(horizon)]
+        reboot = torch.rand(
+            (horizon, self.lanes), device=self._device, generator=self._generator,
+        ) < torch.tensor(rates, device=self._device)[:, None]
         if self._scored == 0:
-            reset = torch.ones_like(self._alive)
-        else:
-            reset = torch.rand(
-                self.lanes, device=self._device, generator=self._generator
-            ) < rate
-        reboots = int(reset.sum().item())
-        self._alive |= reset
-        for correction in self._corrections.values():
-            correction.zero_()
-        if reboots:
-            self._weight = torch.where(reset, 1.0, self._weight)
-            for trace in self._traces.values():
-                trace.mul_(_broadcast(~reset, trace))
-        baseline = self._weight * self._baseline
-        draw = partial(self._draw, baseline)
-        if reboots:
-            fresh = draw("S0", reset)
-            self._state = torch.where(reset[:, None], fresh, self._state)
-            self._feedback_byte = torch.where(reset, 0, self._feedback_byte)
-        if bool(self._alive.any()):
-            rollout = self.model._rollout_byte(
-                self._state, byte, self._feedback_byte, self._alive,
-                draw, partial(self._update_matrix, baseline),
-                max_updates=cap,
-            )
-        else:
-            empty = torch.zeros_like(self._feedback_byte)
-            rollout = _Rollout(self._state, empty, self._alive, empty.sum())
-        stopped = self._alive & ~rollout.timed_out
-        count_tensor = stopped.sum()
-        votes = ((rollout.output[:, None] & self.model.bit_weights) != 0) & stopped[:, None]
-        majority = ((votes.sum(0) * 2 > count_tensor) * self.model.bit_weights).sum()
-        count, predicted, timeouts, draws = torch.stack(
-            (count_tensor, majority, rollout.timed_out.sum(), rollout.matrix_draws)
-        ).tolist()
-        prediction = predicted if count else None
-        self._state = torch.where(stopped[:, None], rollout.state, 0)
-        self._alive = stopped
-        self._pending = _Pending(
-            rollout.output, rollout.timed_out, count, prediction, timeouts, reboots, draws, cap, rate,
+            reboot[0].fill_(True)
+        observed = torch.tensor(list(data), device=self._device, dtype=torch.int32)
+        result = self._buffered.rollout(
+            observed, reboot, self._state, self._alive, self._feedback_byte,
+            self._probabilities, self._generator, feedback=self.feedback, train=self.optimizer is not None,
+            max_rounds=sum(caps),
         )
-        return prediction
-
-    def _record_draw(
-        self, p: Tensor, uniforms: Tensor, active: Tensor, baseline: Tensor,
-        trace: Tensor, correction: Tensor,
-    ) -> Tensor:
-        packed, score = self.model._sample(p, uniforms, active)
-        trace.add_(score)
-        correction.add_((score * _broadcast(baseline, score)).sum(0))
-        return packed
-
-    def _draw(self, baseline: Tensor, name: str, active: Tensor) -> Tensor:
-        p = self._probabilities[name]
-        uniforms = torch.rand(
-            (self.lanes, *p.shape), dtype=p.dtype, device=p.device, generator=self._generator,
-        )
-        if self.optimizer is None:
-            return self.model._pack_bytes(uniforms < p)
-        return self._record_draw(
-            p, uniforms, active, baseline, self._traces[name], self._corrections[name],
-        )
-
-    def _apply_tile(
-        self, p: Tensor, uniforms: Tensor, state: Tensor, active: Tensor,
-        baseline: Tensor, trace: Tensor | None, correction: Tensor | None,
-    ) -> Tensor:
-        if trace is None or correction is None:
-            matrix = self.model._pack_bytes(uniforms < p)
-        else:
-            matrix = self._record_draw(p, uniforms, active, baseline, trace, correction)
-        return (matrix * state[:, None, :]).sum(dim=-1, dtype=torch.int32) & 255
-
-    def _update_matrix(
-        self, baseline: Tensor, state: Tensor, active: Tensor, stop_row: Tensor, _seed: int
-    ) -> tuple[Tensor, Tensor]:
-        updated = torch.empty_like(state)
-        p, trace, correction = self._probabilities["A"], self._traces.get("A"), self._corrections.get("A")
-        for rows in self._tiles:
-            tile = p[rows]
-            uniforms = torch.rand(
-                (self.lanes, *tile.shape), dtype=p.dtype, device=p.device, generator=self._generator,
-            )
-            updated[:, rows] = self._tile_kernel(
-                tile, uniforms, state, active, baseline,
-                trace[:, rows] if trace is not None else None,
-                correction[rows] if correction is not None else None,
-            )
-        state = torch.where(active[:, None], updated, state)
-        return state, active & (_row_times_state(stop_row, state) != self.model.stop)
-
-    @torch.no_grad()
-    def score(self, target: int) -> OnlineReport:
-        """Score the pending prediction once the actual next byte arrives."""
-        pending = self._pending
-        if pending is None:
-            raise RuntimeError("score requires a pending prediction")
-        if not 0 <= target <= 255:
-            raise ValueError("the target must be a byte (0–255)")
-        distance = self.model.bit_counts[(pending.output ^ target).to(torch.int64)]
-        matched = (8 - distance) * self._alive
-        reward = matched - self.timeout_penalty * pending.timed_out
-        earned = self._weight * reward
-        for name, trace in self._traces.items():
-            gradient, correction = self._gradients[name], self._corrections[name]
-            if name == "A":
-                for rows in self._tiles:
-                    self._credit(gradient[rows], trace[:, rows], correction[rows], earned)
-            else:
-                self._credit(gradient, trace, correction, earned)
-        self._baseline.mul_(self.baseline_decay).add_(reward, alpha=1 - self.baseline_decay)
-        self._weight.mul_(self.discount)
-        if self.feedback:
-            self._feedback_byte = matched
-        self._scored += 1
-        self._pending = None
+        ticks = torch.arange(horizon, device=self._device)[:, None]
+        stopped = result.outputs >= 0
+        timed_out = ticks == result.position
+        distance = self.model.bit_counts[((result.outputs ^ observed[1:, None]) & 255).to(torch.int64)]
+        matches = (8 - distance) * stopped
+        reward = matches - self.timeout_penalty * timed_out
+        self._alive = (result.position == horizon) & (result.origin < horizon)
+        self._state = torch.where(self._alive[:, None], result.state, 0)
+        self._feedback_byte = torch.where(self._alive, result.feedback, 0)
         if self.optimizer is not None:
-            self._block_ticks += 1
-            if self._block_ticks == self.block_size:
-                self._update_parameters()
-        mean_reward, hamming_sum = torch.stack(
-            (reward.mean(), (distance * self._alive).sum())
-        ).tolist()
-        return OnlineReport(
-            step=self._scored,
-            mean_reward=mean_reward,
-            mean_hamming=hamming_sum / pending.count if pending.count else None,
-            ensemble_hamming=(
-                (pending.prediction ^ target).bit_count() if pending.prediction is not None else None
-            ),
-            stopped=pending.count,
-            timeouts=pending.timeouts,
-            reboots=pending.reboots,
-            matrix_draws=pending.matrix_draws,
-            max_updates=pending.cap,
-            restart_probability=pending.restart_probability,
+            segment_start = torch.where(reboot, ticks, 0).cummax(dim=0).values
+            weights = self.discount ** (ticks - segment_start)
+            # The deadline depends on all the lanes. Differentiate the joint
+            # draw history, including any effects of one lane on another.
+            baseline = self._baseline * (ticks >= result.origin)
+            advantage = (weights * (reward - baseline)).sum()
+            scale = -1 / (self.lanes * horizon)
+            for name, score in result.scores.items():
+                gradient = advantage * score
+                self.model.logits[name].grad = gradient.mul_(scale)
+            self.optimizer.step()
+            self.optimizer.zero_grad(set_to_none=True)
+            self._probabilities = {name: p.sigmoid() for name, p in self.model.logits.items()}
+        decay = self.baseline_decay ** (horizon - 1 - ticks)
+        self._baseline.mul_(self.baseline_decay**horizon).add_(
+            (1 - self.baseline_decay) * (decay * reward).sum(dim=0)
         )
+        votes = ((result.outputs[..., None] & self.model.bit_weights) != 0) & stopped[..., None]
+        count = stopped.sum(dim=1)
+        majority = ((2 * votes.sum(dim=1) > count[:, None]) * self.model.bit_weights).sum(dim=1)
+        hamming = self.model.bit_counts[(majority ^ observed[1:]).to(torch.int64)]
+        reboots = (reboot & (ticks >= result.origin) & (ticks < result.entered)).sum(dim=1)
+        metrics = torch.stack((
+            count, (distance * stopped).sum(dim=1), hamming, timed_out.sum(dim=1), reboots,
+            result.matrix_draws.sum(dim=1),
+        ), dim=1).tolist()
+        means = reward.mean(dim=1).tolist()
+        start = self._scored
+        self._scored += horizon
+        return [
+            OnlineReport(
+                step=start + offset + 1, mean_reward=means[offset], mean_hamming=errors / emits if emits else None,
+                ensemble_hamming=ensemble if emits else None, stopped=emits, timeouts=timeouts,
+                reboots=boots, matrix_draws=draws, max_updates=caps[offset],
+                restart_probability=rates[offset], block_rounds=result.rounds if offset + 1 == horizon else None,
+            )
+            for offset, (emits, errors, ensemble, timeouts, boots, draws) in enumerate(metrics)
+        ]
 
     @torch.no_grad()
     def evaluate(self, data: bytes, *, seed: int) -> OnlineEvaluation:
@@ -339,28 +223,23 @@ class OnlineTrainer:
             lanes=self.lanes, block_size=self.block_size,
             max_updates=Schedule(((0, self.max_updates.points[-1][1]),)),
             restart_probability=Schedule(((0, self.restart_probability.points[-1][1]),)),
-            feedback=self.feedback, compiled=self._compiled,
+            feedback=self.feedback,
         )
-        errors = copy_errors = emitted = 0
-        for index in range(len(data) - 1):
-            observed, target = data[index], data[index + 1]
-            evaluator.predict(observed)
-            hamming = evaluator.score(target).ensemble_hamming
-            errors += hamming if hamming is not None else 8
-            emitted += hamming is not None
-            copy_errors += (observed ^ target).bit_count()
         targets = len(data) - 1
+        errors = emitted = 0
+        for start in range(0, targets, self.block_size):
+            for report in evaluator.score_block(data[start:start + self.block_size + 1]):
+                hamming = report.ensemble_hamming
+                errors += hamming if hamming is not None else 8
+                emitted += hamming is not None
+        copy_errors = sum((data[index] ^ data[index + 1]).bit_count() for index in range(targets))
         return OnlineEvaluation(errors / targets, emitted / targets, copy_errors / targets, targets)
 
     def state_dict(self) -> OnlineState:
-        """Capture a resumable state between predictions, including partial-block credit."""
-        if self._pending is not None:
-            raise RuntimeError("checkpointing requires a scored-byte boundary")
+        """Capture the state needed to continue with the next block."""
         return OnlineState(
             state=self._state, alive=self._alive, feedback_byte=self._feedback_byte,
-            baseline=self._baseline, weight=self._weight, traces=self._traces,
-            gradients=self._gradients, generator=self._generator.get_state(),
-            scored=self._scored, block_ticks=self._block_ticks,
+            baseline=self._baseline, generator=self._generator.get_state(), scored=self._scored,
         )
 
     @torch.no_grad()
@@ -370,30 +249,6 @@ class OnlineTrainer:
         self._alive.copy_(saved["alive"])
         self._feedback_byte.copy_(saved["feedback_byte"])
         self._baseline.copy_(saved["baseline"])
-        self._weight.copy_(saved["weight"])
-        for name, trace in self._traces.items():
-            trace.copy_(saved["traces"][name])
-            self._gradients[name].copy_(saved["gradients"][name])
         self._generator.set_state(saved["generator"])
-        self._scored, self._block_ticks = saved["scored"], saved["block_ticks"]
+        self._scored = saved["scored"]
         self._probabilities = {name: p.sigmoid() for name, p in self.model.logits.items()}
-
-    @torch.no_grad()
-    def finish(self) -> None:
-        """Apply the last partial block and close the stream, ignoring any unscored forecast."""
-        self._pending = None
-        if self._block_ticks:
-            self._update_parameters()
-        self._closed = True
-
-    def _update_parameters(self) -> None:
-        assert self.optimizer is not None
-        for gradient in self._gradients.values():
-            gradient.mul_(-1 / (self.lanes * self._block_ticks))
-        _apply_scores(self.model, self.optimizer, self._gradients)
-        for name, trace in self._traces.items():
-            self._gradients[name].zero_()
-            trace.zero_()
-        self._probabilities = {name: p.sigmoid() for name, p in self.model.logits.items()}
-        self._weight.fill_(1)
-        self._block_ticks = 0

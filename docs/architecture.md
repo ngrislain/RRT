@@ -254,56 +254,15 @@ would also need to specify how feedback changes the Bernoulli probabilities.
 The [training guide](training.md) derives the online REINFORCE update
 for shared Bernoulli logits, including scheduled budgets and lane reboots.
 
-## Implementation option: sample inside a Triton kernel
+## Compiled rollout kernels
 
-Load a tile of probabilities, generate its bits using Triton's counter-based
-Philox RNG, pack the bits into coefficient bytes, and multiply the tile by
-the current state. This avoids writing the sampled $A_{t,i}$ to device memory.
-Draw the four smaller columns and rows once per input step and reuse them.
-Assign distinct seed/offset/output-lane combinations to distinct draws,
-using logical indices for the trajectory, outer step, inner iteration,
-coefficient object, entry, and bit. The same logical draws can then be
-reproduced under different tilings. Triton's [seeded dropout tutorial][dropout]
-uses the same on-demand RNG pattern.
-
-- **General probabilities.** Generate a separate uniform variate per bit
-  with [`tl.rand`][rand] and compare it with that bit's probability. A single
-  shared variate would correlate the bits.
-- **Fair bits.** When all eight probabilities for a byte are $1/2$, use a
-  random byte directly. [`tl.randint4x`][randint4x] supplies four 32-bit
-  words per counter, which can be split into sixteen such bytes.
-- **Quantized probabilities.** If $p_j=q_j/256$ with $0\le q_j\le256$,
-  compare a uniform random byte $U_j$ with $q_j$ for each bit:
-  $B_j=\mathbf{1}\{U_j<q_j\}$. Exactly $q_j$ of the 256 possible byte values
-  pass, so the success probability is $q_j/256$. Rounding general $p_j$ to
-  this grid changes each bit probability by at most $1/512$. The comparison
-  must accommodate the endpoint $q_j=256$.
-
-Signed `int8` representatives give the same residues modulo 256 as the
-original bytes. Accumulate products as integers and keep the low eight bits
-of each result. Use a wide enough accumulator or reduce partial sums modulo
-256 before they overflow. [`tl.dot`][dot] supports `int8` operands and
-`int32` accumulators for suitable matrix tiles. A direct multiply-and-reduce
-is a simpler starting point for a single state vector. If multiple states
-intentionally share one matrix draw, packing them as columns can amortize
-sampling and use matrix–matrix tiles.
-
-When one Triton program can hold a full trajectory's state and compute its
-update, it can loop locally and check `STOP` without a host round trip per
-iteration. When the update is split across programs, complete the vector
-and the stopping reduction before starting the next iteration, for example
-with separate kernel launches. A finite execution budget would need to
-distinguish a timeout from a successful stop.
-
-Fusion saves sampled-matrix traffic, but an untied matrix still has eight
-probabilities per entry: storing them as `float32` takes 32 bytes per
-coefficient. Probability sharing or quantization can reduce that traffic.
-The experimental Triton backend implements the general-probability matrix
-draw with each matvec and accumulates its scores in the same kernel. The
-[CLI trainer](training.md#compiled-online-updates) defaults to the compiled
-PyTorch update. Online training samples large matrices in row tiles and
-compiles the per-tile reward-credit reduction. Fair-bit and quantized
-sampling remain implementation options.
+The [online scheduler](../src/rrt/_buffered.py) applies a different sampled
+matrix to each waiting lane. A row tile compares seeded uniform draws with
+the Bernoulli probabilities, packs the bits, and multiplies the matrix rows
+by the pre-update state. Each dot product accumulates in `int32` and keeps
+its low eight bits. The scheduler tests `STOP` after assembling all rows.
+The [training guide](training.md#compiled-online-updates) describes how
+the compiled kernels run on the selected GPU.
 
 ## References
 
@@ -315,14 +274,8 @@ sampling remain implementation options.
    MIT OpenCourseWare 6.004, *Computation Structures*, Spring 2017.
 4. Joseph K. Blitzstein and Jessica Hwang, [*Introduction to Probability*][probability],
    2nd ed., Chapman & Hall/CRC, 2019, §§3.3 and 4.3.
-5. Triton documentation, [“Low-Memory Dropout”][dropout], and API references for
-   [`tl.rand`][rand], [`tl.randint4x`][randint4x], and [`tl.dot`][dot].
 
 [judson]: https://twjudson.github.io/aata-files/aata-html/groups-section-mod-n-sym.html
 [mealy]: https://doi.org/10.1002/j.1538-7305.1955.tb03788.x
 [nand]: https://ocw.mit.edu/courses/6-004-computation-structures-spring-2017/pages/c4/c4s1/
 [probability]: https://doi.org/10.1201/9780429428357
-[dropout]: https://triton-lang.org/main/getting-started/tutorials/04-low-memory-dropout.html
-[rand]: https://triton-lang.org/main/python-api/generated/triton.language.rand.html
-[randint4x]: https://triton-lang.org/main/python-api/generated/triton.language.randint4x.html
-[dot]: https://triton-lang.org/main/python-api/generated/triton.language.dot.html

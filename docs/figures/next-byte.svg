@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 304" width="100%"
      role="img" aria-labelledby="title desc"
-     font-family="ui-sans-serif, system-ui, -apple-system, Helvetica, Arial, sans-serif" font-size="16">
+     font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif" font-size="16">
   <title id="title">The next input in training and generation</title>
   <desc id="desc">A step reads hexadecimal 41 and emits hexadecimal 40. Teacher-forced
     training measures one bit of error against the observed next byte, hexadecimal 42,

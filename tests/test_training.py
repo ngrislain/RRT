@@ -1,13 +1,16 @@
-"""Check byte semantics, policy-gradient signs, and the CUDA kernel contract."""
+"""Check byte semantics, buffered deadlines, and joint reward credit."""
 
-import importlib.util
 import unittest
 from collections.abc import Sequence
+from functools import partial
+from unittest.mock import patch
 
 import torch
 
 from rrt.online import OnlineTrainer, parse_schedule
-from rrt.training import RRT, train_batch
+from rrt.training import RRT
+
+_compile_reference = partial(torch.compile, backend="aot_eager")
 
 
 def _pin(model: RRT, name: str, values: Sequence[int] | Sequence[Sequence[int]]) -> None:
@@ -18,6 +21,126 @@ def _pin(model: RRT, name: str, values: Sequence[int] | Sequence[Sequence[int]])
 
 
 class TestTraining(unittest.TestCase):
+    def setUp(self) -> None:
+        # Keep arithmetic tests fast and device independent. A separate test
+        # checks that the same kernels capture full graphs.
+        compiler = patch("rrt._buffered.torch.compile", side_effect=lambda kernel, **_: kernel)
+        compiler.start()
+        self.addCleanup(compiler.stop)
+
+    def test_s13_fast_lane_finishes_without_waiting_and_slow_lane_gets_grace(self) -> None:
+        model = RRT(1)
+        for name, value in (("S0", [1]), ("A", [[1]]), ("b", [0]), ("c", [0]), ("u", [1]), ("v", [1])):
+            _pin(model, name, value)
+        trainer = OnlineTrainer(
+            model, None, generator=torch.Generator().manual_seed(3),
+            lanes=2, block_size=2,
+            max_updates=parse_schedule("30", int), restart_probability=parse_schedule("1e-12", float),
+        )
+        state = trainer.state_dict()
+        state["scored"] = 1
+        state["state"][:, 0] = torch.tensor([0, 1], dtype=torch.int32)
+        state["alive"].fill_(True)
+        trainer.load_state_dict(state)
+
+        first, second = trainer.score_block(b"\0\0\0")
+
+        self.assertEqual((first.stopped, first.timeouts, first.mean_reward, first.matrix_draws), (1, 1, 3.5, 34))
+        self.assertEqual((second.stopped, second.timeouts, second.mean_reward, second.matrix_draws), (1, 0, 4, 0))
+        self.assertEqual(second.block_rounds, 34)
+        self.assertEqual(trainer.state_dict()["alive"].tolist(), [True, False])
+
+    def test_s13_hard_deadline_terminates_when_every_lane_stalls(self) -> None:
+        model = RRT(1)
+        for name, value in (("S0", [1]), ("A", [[1]]), ("b", [0]), ("c", [0]), ("u", [1]), ("v", [1])):
+            _pin(model, name, value)
+        trainer = OnlineTrainer(
+            model, None, generator=torch.Generator().manual_seed(1), lanes=2, block_size=2,
+            max_updates=parse_schedule("2", int), restart_probability=parse_schedule("1", float),
+        )
+        first, second = trainer.score_block(b"\0\0\0")
+        self.assertEqual((first.stopped, first.timeouts, first.mean_reward, first.matrix_draws), (0, 2, -1, 8))
+        self.assertEqual((second.mean_reward, second.block_rounds), (0, 4))
+
+    def test_s13_buffered_feedback_uses_the_observed_target_before_the_next_forecast(self) -> None:
+        model = RRT(2)
+        for name, value in (
+            ("S0", [250, 0]), ("b", [3, 1]), ("c", [5, 0]),
+            ("u", [0, 1]), ("v", [1, 0]), ("A", [[2, 7], [0, 0]]),
+        ):
+            _pin(model, name, value)
+        trainer = OnlineTrainer(
+            model, None, generator=torch.Generator().manual_seed(1), lanes=2, block_size=2,
+            max_updates=parse_schedule("1", int),
+            restart_probability=parse_schedule("1e-12", float), feedback=True,
+        )
+        data = bytes((3, 27, 229))
+        first, second = trainer.score_block(data)
+        self.assertEqual((first.ensemble_hamming, second.ensemble_hamming, second.block_rounds), (0, 0, 2))
+        self.assertEqual(trainer.state_dict()["state"].tolist(), [[229, 0], [229, 0]])
+        evaluation = trainer.evaluate(data, seed=9)
+        self.assertEqual(
+            (evaluation.loss, evaluation.coverage, evaluation.copy_loss, evaluation.targets), (0, 1, 4.5, 2),
+        )
+        self.assertEqual(trainer.state_dict()["scored"], 2)
+
+    def test_s13_joint_gradient_accounts_for_a_fast_lane_ending_another_lane(self) -> None:
+        # A zero clock stops immediately. An initial clock of 64 needs 64
+        # matrices and misses the deadline if the other lane stops immediately.
+        model = RRT(2)
+        for name, value in (
+            ("S0", [0, 1]), ("A", [[1, 255], [0, 1]]), ("b", [0, 0]),
+            ("c", [0, 0]), ("u", [1, 0]), ("v", [0, 0]),
+        ):
+            _pin(model, name, value)
+        bit = model.logits["S0"][0, 6]
+        bit.fill_(-1.0986122886681098)  # Logit of 1/4.
+        starting_logit, p = bit.item(), bit.sigmoid().item()
+        sampled_gradients: dict[tuple[bool, ...], float] = {}
+        for seed in range(100):
+            generator = torch.Generator().manual_seed(seed)
+            torch.rand((1, 2), generator=generator)  # The block's scheduled reboot coins.
+            uniforms = torch.rand((5, 2, 2, 8), generator=generator)
+            slow = tuple(uniforms[0, :, 0, 6].lt(p).tolist())
+            if slow in sampled_gradients:
+                continue
+            bit.fill_(starting_logit)
+            trainer = OnlineTrainer(
+                model, torch.optim.SGD(model.parameters(), lr=1.0),
+                generator=generator.manual_seed(seed), lanes=2, block_size=1,
+                max_updates=parse_schedule("64", int), restart_probability=parse_schedule("1", float),
+            )
+            (report,) = trainer.score_block(b"\0\0")
+            self.assertEqual(report.timeouts, int(slow[0] != slow[1]))
+            sampled_gradients[slow] = bit.item() - starting_logit
+            if len(sampled_gradients) == 4:
+                break
+        self.assertEqual(len(sampled_gradients), 4)
+        expected = sum(
+            p**sum(slow) * (1 - p)**(2 - sum(slow)) * gradient
+            for slow, gradient in sampled_gradients.items()
+        )
+        # Mean reward is 8 - 9 p (1-p). An independent-lane gradient misses
+        # the effect of the other lane's bit on whether its peer times out.
+        self.assertAlmostEqual(expected, -9 * (1 - 2 * p) * p * (1 - p), places=6)
+
+    def test_s13_compiled_buffered_rollout_matches_eager_with_same_seed(self) -> None:
+        reports = []
+        logits = []
+        for compiler in (torch.compile, _compile_reference):
+            model = RRT(2)
+            with patch("rrt._buffered.torch.compile", compiler):
+                trainer = OnlineTrainer(
+                    model, torch.optim.SGD(model.parameters(), lr=0.01),
+                    generator=torch.Generator().manual_seed(3), lanes=4, block_size=4,
+                    max_updates=parse_schedule("4", int), restart_probability=parse_schedule("0.25", float),
+                    feedback=True,
+                )
+            reports.append(trainer.score_block(b"aaaab"))
+            logits.append(model.state_dict())
+        self.assertEqual(reports[0], reports[1])
+        torch.testing.assert_close(logits[0], logits[1])
+
     def test_s12_heldout_resamples_matrix_and_readout_each_byte(self) -> None:
         for tensor, bit in (("A", (0, 1, 0)), ("v", (0, 0))):
             with self.subTest(tensor=tensor):
@@ -97,35 +220,9 @@ class TestTraining(unittest.TestCase):
             generator=torch.Generator().manual_seed(1), lanes=2, block_size=2,
             max_updates=parse_schedule("1", int), restart_probability=parse_schedule("1", float),
         )
-        trainer._tiles = (slice(0, 1), slice(1, 2), slice(2, 3))
-        self.assertEqual(trainer.predict(3), 15)
-        report = trainer.score(15)
-        self.assertEqual((report.mean_reward, report.matrix_draws), (8, 2))
-
-    def test_s7_online_baseline_credits_only_current_draw_without_autograd(self) -> None:
-        model = RRT(1)
-        for name, value in (("S0", 1), ("b", 0), ("c", 0), ("u", 0), ("v", 0)):
-            _pin(model, name, [value])
-        model.logits["v"][0, 0] = 0
-        trainer = OnlineTrainer(
-            model, torch.optim.SGD(model.parameters(), lr=0.1),
-            generator=torch.Generator().manual_seed(4), lanes=1, block_size=4,
-            max_updates=parse_schedule("0", int), restart_probability=parse_schedule("0.00001", float),
-            discount=0.5, baseline_decay=0,
-        )
-        first_bit = trainer.predict(0)
-        first = trainer.score(1)
-        second_bit = trainer.predict(1)
-        second = trainer.score(0)
-        trainer.predict(1)
-        trainer.finish()
-        assert first_bit is not None and second_bit is not None
-        z0, z1 = first_bit - 0.5, second_bit - 0.5
-        direction = first.mean_reward * z0 + 0.5 * (
-            second.mean_reward * (z0 + z1) - first.mean_reward * z1
-        )
-        self.assertAlmostEqual(model.logits["v"][0, 0].item(), 0.1 * direction / 2, places=6)
-        self.assertTrue(all(not p.requires_grad and p.grad is None for p in model.parameters()))
+        trainer._buffered._tiles = (slice(0, 1), slice(1, 2), slice(2, 3))
+        (report,) = trainer.score_block(bytes((3, 15)))
+        self.assertEqual((report.mean_reward, report.matrix_draws, report.ensemble_hamming), (8, 2, 0))
 
     def test_s7_timeout_idles_until_scheduled_reboot(self) -> None:
         model = RRT(1)
@@ -133,23 +230,19 @@ class TestTraining(unittest.TestCase):
             _pin(model, name, [[value]] if name == "A" else [value])
         trainer = OnlineTrainer(
             model, torch.optim.SGD(model.parameters(), lr=0.01),
-            generator=torch.Generator().manual_seed(1), lanes=2, block_size=8,
+            generator=torch.Generator().manual_seed(1), lanes=2, block_size=1,
             max_updates=parse_schedule("0:0,2:1", int),
             restart_probability=parse_schedule("0:0.00001,2:1", float),
         )
-        self.assertIsNone(trainer.predict(0))
-        timeout = trainer.score(0)
+        (timeout,) = trainer.score_block(b"\0\0")
         self.assertEqual((timeout.mean_reward, timeout.timeouts, timeout.matrix_draws), (-1, 2, 0))
-        self.assertIsNone(trainer.predict(0))
-        idle = trainer.score(0)
+        (idle,) = trainer.score_block(b"\0\0")
         self.assertEqual((idle.mean_reward, idle.timeouts, idle.reboots), (0, 0, 0))
-        self.assertEqual(trainer.predict(0), 0)
-        restarted = trainer.score(0)
+        (restarted,) = trainer.score_block(b"\0\0")
         self.assertEqual((restarted.mean_reward, restarted.stopped, restarted.matrix_draws), (8, 2, 2))
         self.assertEqual((restarted.max_updates, restarted.restart_probability), (1, 1.0))
-        trainer.finish()
 
-    def test_s7_discounted_trace_credits_initial_state_across_bytes(self) -> None:
+    def test_s7_discounted_return_credits_initial_state_across_bytes(self) -> None:
         model = RRT(1)
         for name, value in (("S0", 0), ("b", 0), ("c", 0), ("u", 0), ("v", 1)):
             _pin(model, name, [value])
@@ -162,112 +255,10 @@ class TestTraining(unittest.TestCase):
             restart_probability=parse_schedule("0.00001", float),
             discount=0.5, baseline_decay=0.0,
         )
-        bit = trainer.predict(0)
+        first, second = trainer.score_block(b"\0\1\0")
+        bit = second.ensemble_hamming
         assert bit is not None
-        first = trainer.score(1)
         self.assertEqual(first.ensemble_hamming, 1 - bit)
-        self.assertEqual(model.logits["S0"][0, 0].item(), 0)
-        self.assertEqual(trainer.predict(1), bit)
-        second = trainer.score(0)
         gradient = (first.mean_reward + 0.5 * second.mean_reward) * (bit - 0.5) / 2
         self.assertAlmostEqual(model.logits["S0"][0, 0].item(), 0.1 * gradient, places=6)
-
-    def test_s1_s2_modular_updates_and_delayed_feedback(self) -> None:
-        model = RRT(2)
-        _pin(model, "S0", [250, 0])
-        _pin(model, "b", [3, 1])
-        _pin(model, "c", [5, 0])
-        _pin(model, "u", [0, 1])
-        _pin(model, "v", [1, 0])
-        _pin(model, "A", [[2, 7], [0, 0]])
-        batch = torch.tensor([[3, 27, 229]], dtype=torch.uint8)
-        estimate = model.estimate(
-            batch, max_updates=1, generator=torch.Generator().manual_seed(9), feedback=True
-        )
-        self.assertEqual((estimate.loss, estimate.timeouts), (0.0, 0))
-        self.assertEqual((estimate.predictions, estimate.matrix_draws), (2, 2))
-        without_feedback = model.estimate(
-            batch, max_updates=1, generator=torch.Generator().manual_seed(9)
-        )
-        self.assertEqual(without_feedback.loss, 3.0)
-
-    def test_s2_timeout_includes_missed_targets(self) -> None:
-        model = RRT(1)
-        _pin(model, "S0", [1])
-        _pin(model, "A", [[1]])
-        for name, value in (("b", 0), ("c", 0), ("u", 1), ("v", 1)):
-            _pin(model, name, [value])
-        batch = torch.tensor([[0, 1, 2]], dtype=torch.uint8)
-        estimate = model.estimate(batch, max_updates=2, generator=torch.Generator().manual_seed(1))
-        self.assertEqual((estimate.loss, estimate.timeouts), (17.0, 1))
-        self.assertEqual((estimate.predictions, estimate.matrix_draws), (0, 2))
-        self.assertIsNone(estimate.mean_hamming)
-
-    def test_s3_readout_gradient_and_descent(self) -> None:
-        model = RRT(1)
-        _pin(model, "S0", [1])
-        for name in ("b", "c", "u", "v"):
-            _pin(model, name, [0])
-        with torch.no_grad():
-            model.logits["v"][0, 0] = 0.0
-        batch = torch.tensor([[0, 1]] * 1024, dtype=torch.uint8)
-        optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
-        estimate = train_batch(
-            model, optimizer, batch, max_updates=0, generator=torch.Generator().manual_seed(7)
-        )
-        self.assertEqual((estimate.predictions, estimate.matrix_draws), (1024, 0))
-        self.assertAlmostEqual(estimate.gradients["v"][0, 0].item(), -0.25, delta=0.01)
-        self.assertEqual(estimate.gradients["A"].abs().sum().item(), 0)
-        self.assertGreater(model.logits["v"][0, 0].item(), 0)
-
-    def test_s3_initial_state_receives_both_step_costs(self) -> None:
-        model = RRT(1)
-        for name in ("S0", "b", "c", "u"):
-            _pin(model, name, [0])
-        _pin(model, "v", [1])
-        with torch.no_grad():
-            model.logits["S0"][0, 0] = 0.0
-        batch = torch.tensor([[0, 1, 1]] * 1024, dtype=torch.uint8)
-        estimate = model.estimate(batch, max_updates=0, generator=torch.Generator().manual_seed(4))
-        self.assertAlmostEqual(estimate.gradients["S0"][0, 0].item(), -0.5, delta=0.02)
-
-    def test_s4_compiled_update_matches_eager_with_same_seed(self) -> None:
-        model = RRT(2)
-        _pin(model, "S0", [1, 0])
-        _pin(model, "b", [3, 1])
-        _pin(model, "u", [0, 1])
-        with torch.no_grad():
-            model.logits["A"][-1].fill_(-100.0)
-        batch = torch.tensor([[1, 2, 3], [0, 2, 4]], dtype=torch.uint8)
-        eager = model.estimate(batch, max_updates=2, generator=torch.Generator().manual_seed(5))
-
-        # Check full graph capture without requiring a native compiler in the test environment.
-        model.compile(backend="aot_eager", fullgraph=True)
-        compiled = model.estimate(batch, max_updates=2, generator=torch.Generator().manual_seed(5))
-        self.assertGreater(compiled.matrix_draws, 0)
-        self.assertEqual(compiled.matrix_draws, eager.matrix_draws)
-        self.assertEqual(compiled.loss, eager.loss)
-        self.assertEqual(compiled.timeouts, eager.timeouts)
-        for name, gradient in eager.gradients.items():
-            torch.testing.assert_close(compiled.gradients[name], gradient)
-
-    @unittest.skipUnless(
-        torch.cuda.is_available() and importlib.util.find_spec("triton") is not None,
-        "requires CUDA and Triton",
-    )
-    def test_s4_triton_consumes_the_bits_that_it_scores(self) -> None:
-        from rrt._triton import sample_matvec
-
-        probabilities = torch.full((3, 3, 8), 0.5, device="cuda")
-        scores = torch.zeros((2, 3, 3, 8), device="cuda")
-        state = torch.tensor([[5, 71, 200], [7, 8, 9]], dtype=torch.int32, device="cuda")
-        active = torch.tensor([True, False], device="cuda")
-        output = sample_matvec(probabilities, state, active, scores, seed=12345)
-        bits = (scores[0] + probabilities).to(torch.int32)
-        self.assertTrue(bool((scores[0].abs() == 0.5).all()))
-        weights = 1 << torch.arange(8, dtype=torch.int32, device="cuda")
-        matrix = (bits * weights).sum(dim=-1, dtype=torch.int32)
-        expected = (matrix * state[0]).sum(dim=-1, dtype=torch.int32) & 255
-        torch.testing.assert_close(output[0], expected)
-        torch.testing.assert_close(output[1], state[1])
-        self.assertEqual(scores[1].abs().sum().item(), 0)
+        self.assertTrue(all(not p.requires_grad and p.grad is None for p in model.parameters()))

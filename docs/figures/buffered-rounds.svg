@@ -1,0 +1,72 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 311" width="100%"
+     role="img" aria-labelledby="title desc"
+     font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif" font-size="16">
+  <title id="title">Buffered lanes with a 32-round grace period</title>
+  <desc id="desc">Each lane needs to predict three targets. Lane 1 emits after
+    each of the first three matrix rounds and finishes first. The two remaining
+    lanes can apply matrices through round 35. Lane 2 emits its third
+    prediction in round 35. Lane 3 still has unpredicted targets at that point
+    and receives one timeout penalty.</desc>
+
+  <rect x="1" y="1" width="878" height="309" rx="12" fill="#ffffff" stroke="#cbd5e1"/>
+  <text x="26" y="41" fill="#0f172a" font-size="24" font-weight="700">One window, independent byte cursors</text>
+  <text x="26" y="68" fill="#475569">Three targets per lane. In this example, each working lane draws one A per round.</text>
+
+  <g fill="#0f172a" font-weight="700">
+    <g text-anchor="middle">
+      <text x="174" y="99">Round 1</text>
+      <text x="325" y="99">Round 2</text>
+      <text x="476" y="99">Round 3</text>
+      <text x="627" y="99" fill="#5b21b6">Rounds 4–34</text>
+      <text x="778" y="99" fill="#5b21b6">Round 35</text>
+    </g>
+    <text x="26" y="139">Lane 1</text>
+    <text x="26" y="190">Lane 2</text>
+    <text x="26" y="241">Lane 3</text>
+  </g>
+
+  <path d="M552 105 V255" fill="none" stroke="#7c3aed" stroke-width="1.5" stroke-dasharray="4 4"/>
+  <g fill="#f8fafc" stroke="#94a3b8">
+    <rect x="559" y="113" width="136" height="39" rx="7"/>
+    <rect x="710" y="113" width="136" height="39" rx="7"/>
+    <rect x="106" y="164" width="136" height="39" rx="7"/>
+    <rect x="559" y="164" width="136" height="39" rx="7"/>
+    <rect x="106" y="215" width="136" height="39" rx="7"/>
+    <rect x="257" y="215" width="136" height="39" rx="7"/>
+    <rect x="559" y="215" width="136" height="39" rx="7"/>
+  </g>
+  <g fill="#eff6ff" stroke="#2563eb">
+    <rect x="106" y="113" width="136" height="39" rx="7"/>
+    <rect x="257" y="113" width="136" height="39" rx="7"/>
+    <rect x="408" y="113" width="136" height="39" rx="7" stroke-width="2"/>
+    <rect x="257" y="164" width="136" height="39" rx="7"/>
+    <rect x="408" y="164" width="136" height="39" rx="7"/>
+    <rect x="710" y="164" width="136" height="39" rx="7" stroke-width="2"/>
+    <rect x="408" y="215" width="136" height="39" rx="7"/>
+  </g>
+  <rect x="710" y="215" width="136" height="39" rx="7" fill="#fff1f2" stroke="#be123c" stroke-width="2"/>
+
+  <g font-size="15" text-anchor="middle">
+    <g fill="#1e3a8a" font-weight="700">
+      <text x="174" y="138">Emit #1</text>
+      <text x="325" y="138">Emit #2</text>
+      <text x="476" y="138">Emit #3 · first</text>
+      <text x="325" y="189">Emit #1</text>
+      <text x="476" y="189">Emit #2</text>
+      <text x="778" y="189">Emit #3 · finish</text>
+      <text x="476" y="240">Emit #1</text>
+    </g>
+    <g fill="#475569">
+      <text x="627" y="138">Done · no draw</text>
+      <text x="778" y="138">Done · no draw</text>
+      <text x="174" y="189">Check fails</text>
+      <text x="627" y="189">Check fails</text>
+      <text x="174" y="240">Check fails</text>
+      <text x="325" y="240">Check fails</text>
+      <text x="627" y="240">Check fails</text>
+    </g>
+    <text x="778" y="240" fill="#9f1239" font-weight="700">Timeout</text>
+  </g>
+
+  <text x="26" y="284" fill="#475569">The first finish leaves 32 matrix rounds, within the hard budget. The last round can still emit.</text>
+</svg>
