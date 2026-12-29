@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 390" width="100%"
+     role="img" aria-labelledby="title desc" font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif">
+  <title id="title">Two noncommuting swaps give a six-state walk</title>
+  <desc id="desc">The cycle follows e, a, ab, aba, ba, b, and back to e. Edges alternate right multiplication by a and b. Even states e, ab, and ba are circles; odd states a, aba, and b are squares. From e the two-step probabilities are one half at e and one quarter each at ab and ba.</desc>
+  <rect x="1" y="1" width="838" height="388" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="28" y="42" font-size="26" font-weight="700" fill="#0f172a">Two noncommuting swaps give a six-state walk</text>
+  <text x="28" y="69" font-size="17" fill="#475569">Each edge appends a = (12) or b = (23) on the right.</text>
+  <g fill="none" stroke-width="3">
+    <path d="M272 110L380 162 M380 266L272 318 M164 266V162" stroke="#2563eb"/>
+    <path d="M380 162V266 M272 318L164 266 M164 162L272 110" stroke="#087c71"/>
+  </g>
+  <g fill="#eff6ff" stroke="#60a5fa" stroke-width="1.5">
+    <circle cx="272" cy="110" r="22"/><circle cx="380" cy="266" r="22"/><circle cx="164" cy="266" r="22"/>
+  </g>
+  <g fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5">
+    <rect x="358" y="140" width="44" height="44" rx="5"/>
+    <rect x="250" y="296" width="44" height="44" rx="5"/>
+    <rect x="142" y="140" width="44" height="44" rx="5"/>
+  </g>
+  <g text-anchor="middle" fill="#0f172a" font-size="18" font-weight="700">
+    <text x="272" y="116">e</text><text x="380" y="168">a</text><text x="380" y="272">ab</text>
+    <text x="272" y="324">aba</text><text x="164" y="272">ba</text><text x="164" y="168">b</text>
+  </g>
+  <g text-anchor="middle" font-size="17" font-weight="700">
+    <text x="330" y="125" fill="#1e3a8a">a</text><text x="400" y="219" fill="#08675e">b</text>
+    <text x="334" y="317" fill="#1e3a8a">a</text><text x="207" y="317" fill="#08675e">b</text>
+    <text x="144" y="219" fill="#1e3a8a">a</text><text x="214" y="125" fill="#08675e">b</text>
+  </g>
+  <rect x="461" y="104" width="349" height="231" rx="9" fill="#f8fafc" stroke="#cbd5e1"/>
+  <g fill="#0f172a" font-size="17">
+    <text x="483" y="137" font-size="19" font-weight="700">After two fair draws from e</text>
+    <text x="483" y="179">e from aa or bb</text>
+    <text x="483" y="215">ab = (123)</text>
+    <text x="483" y="251">ba = (132)</text>
+    <text x="483" y="302" fill="#475569">The three odd states have mass zero.</text>
+  </g>
+  <g fill="#1e3a8a" font-size="18" font-weight="700" text-anchor="end">
+    <text x="787" y="179">1/2</text><text x="787" y="215">1/4</text><text x="787" y="251">1/4</text>
+  </g>
+  <text x="28" y="370" fill="#475569" font-size="17">Circles mark even permutations; squares mark odd permutations.</text>
+</svg>

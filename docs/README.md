@@ -1,5 +1,7 @@
 # RRT documentation
 
+![The online loop reads input bytes, advances the sampled byte-state model, scores buffered predictions, and updates the logits for the next block.](figures/documentation-map.svg)
+
 - [RRT report](report.md): the illustrated byte-state model, complete
   block REINFORCE derivation and convergence analysis, and experiments.
 - [Research notes index](research/README.md): individual notes on long-horizon
@@ -21,6 +23,7 @@ matter are compiled to PDF. The outputs mirror the `docs/` tree under
 builds just the reboot-cycle note.
 
 The builds use Pandoc; PDF rendering also needs a LaTeX engine.
+Give each page an SVG chart or diagram that explains part of its subject.
 Keep shared figures in `docs/figures/`. A folder of notes can use its own
 `figures/` subfolder, such as `docs/research/figures/`. From a note in
 `docs/research/`, use `figures/name.svg` for a local figure or

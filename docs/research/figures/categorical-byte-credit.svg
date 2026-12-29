@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 372" width="100%"
+     role="img" aria-labelledby="title desc" font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif">
+  <title id="title">Reward credit for categorical byte transitions</title>
+  <desc id="desc">At step t, the observed byte selects a bank of transition matrices. A sampled matrix updates the state, and a sampled readout emits the next-byte prediction. Comparing it to the next observed byte yields plus one or minus one. Under teacher forcing, the initial state is credited with every reward, a transition at t with rewards from t onward, and a readout at t with only reward t.</desc>
+  <rect x="1" y="1" width="838" height="370" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="28" y="41" font-size="26" font-weight="700" fill="#0f172a">From observed byte to scored prediction</text>
+  <g fill="#475569" font-size="16" text-anchor="middle">
+    <text x="311" y="76">Matrix bank indexed by b<tspan baseline-shift="sub" font-size="12">t</tspan></text>
+    <text x="519" y="76">Fresh readout draw</text>
+  </g>
+  <rect x="28" y="89" width="150" height="67" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+  <rect x="236" y="89" width="150" height="67" rx="8" fill="#eff6ff" stroke="#93c5fd"/>
+  <rect x="444" y="89" width="150" height="67" rx="8" fill="#f0fdfa" stroke="#99d5cb"/>
+  <rect x="652" y="89" width="160" height="67" rx="8" fill="#fff7ed" stroke="#fdba74"/>
+  <path d="M186 123h42m-7-6 7 6-7 6 M394 123h42m-7-6 7 6-7 6 M602 123h42m-7-6 7 6-7 6"
+        fill="none" stroke="#64748b" stroke-width="2"/>
+  <g fill="#0f172a" font-size="18" font-weight="700" text-anchor="middle">
+    <text x="103" y="116">State in</text>
+    <text x="311" y="116">Update state</text>
+    <text x="519" y="116">Predict byte</text>
+    <text x="732" y="116">Compare to b<tspan baseline-shift="sub" font-size="12">t+1</tspan></text>
+  </g>
+  <g fill="#334155" font-size="16" text-anchor="middle">
+    <text x="103" y="140">X<tspan baseline-shift="sub" font-size="12">t−1</tspan></text>
+    <text x="311" y="140">X<tspan baseline-shift="sub" font-size="12">t</tspan> = M X<tspan baseline-shift="sub" font-size="12">t−1</tspan></text>
+    <text x="519" y="140">Y<tspan baseline-shift="sub" font-size="12">t</tspan> = V X<tspan baseline-shift="sub" font-size="12">t</tspan></text>
+    <text x="732" y="140">r<tspan baseline-shift="sub" font-size="12">t</tspan> = +1 or −1</text>
+  </g>
+  <text x="28" y="185" font-size="16" fill="#475569">The next step uses X<tspan baseline-shift="sub" font-size="12">t</tspan> and the observed b<tspan baseline-shift="sub" font-size="12">t+1</tspan>.</text>
+  <path d="M28 203h784" fill="none" stroke="#cbd5e1"/>
+  <text x="28" y="233" font-size="20" font-weight="700" fill="#0f172a">Which rewards does each draw receive?</text>
+  <g fill="#475569" font-size="16" text-anchor="middle">
+    <text x="300" y="260">r<tspan baseline-shift="sub" font-size="12">1</tspan></text>
+    <text x="368" y="260">…</text>
+    <text x="454" y="260">r<tspan baseline-shift="sub" font-size="12">t−1</tspan></text>
+    <text x="540" y="260">r<tspan baseline-shift="sub" font-size="12">t</tspan></text>
+    <text x="626" y="260">r<tspan baseline-shift="sub" font-size="12">t+1</tspan></text>
+    <text x="713" y="260">…</text>
+    <text x="795" y="260">r<tspan baseline-shift="sub" font-size="12">T</tspan></text>
+  </g>
+  <path d="M300 271v82 M454 271v82 M540 271v82 M626 271v82 M795 271v82"
+        fill="none" stroke="#e2e8f0"/>
+  <g fill="#334155" font-size="17">
+    <text x="28" y="289">Initial state</text>
+    <text x="28" y="319">Transition at t</text>
+    <text x="28" y="349">Readout at t</text>
+  </g>
+  <g fill="none" stroke-width="4" stroke-linecap="round">
+    <path d="M300 283h495" stroke="#64748b"/>
+    <path d="M540 313h255" stroke="#2563eb"/>
+  </g>
+  <g fill="#64748b">
+    <circle cx="300" cy="283" r="5"/><circle cx="454" cy="283" r="5"/>
+    <circle cx="540" cy="283" r="5"/><circle cx="626" cy="283" r="5"/>
+    <circle cx="795" cy="283" r="5"/>
+  </g>
+  <g fill="#2563eb">
+    <circle cx="540" cy="313" r="5"/><circle cx="626" cy="313" r="5"/>
+    <circle cx="795" cy="313" r="5"/>
+  </g>
+  <circle cx="540" cy="343" r="6" fill="#0f766e"/>
+</svg>

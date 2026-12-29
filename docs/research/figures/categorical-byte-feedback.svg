@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 373" width="100%"
+     role="img" aria-labelledby="title desc" font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif">
+  <title id="title">Two equally wrong predictions can have different futures</title>
+  <desc id="desc">The initial state is 1 and seed byte 2 leaves the state unchanged. Neither possible first prediction matches target 3. If the first readout emits 1, the next transition multiplies the state by 4, making target 4 possible with the first readout. If it emits 2 instead, the next transition leaves the state at 1, so neither readout can hit target 4.</desc>
+  <rect x="1" y="1" width="838" height="371" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="28" y="41" font-size="26" font-weight="700" fill="#0f172a">Two equally wrong predictions can have different futures</text>
+  <text x="28" y="70" font-size="17" fill="#475569">Seed byte 2, initial state 1, targets 3 then 4.</text>
+  <rect x="28" y="155" width="167" height="102" rx="8" fill="#f8fafc" stroke="#cbd5e1"/>
+  <rect x="263" y="96" width="237" height="100" rx="8" fill="#eff6ff" stroke="#93c5fd"/>
+  <rect x="263" y="218" width="237" height="100" rx="8" fill="#eff6ff" stroke="#93c5fd"/>
+  <rect x="550" y="96" width="262" height="100" rx="8" fill="#f0fdfa" stroke="#99d5cb"/>
+  <rect x="550" y="218" width="262" height="100" rx="8" fill="#fff7ed" stroke="#fdba74"/>
+  <path d="M203 206h24v-60h27m-7-6 7 6-7 6 M227 206v62h27m-7-6 7 6-7 6
+           M508 146h33m-7-6 7 6-7 6 M508 268h33m-7-6 7 6-7 6"
+        fill="none" stroke="#64748b" stroke-width="2"/>
+  <g font-size="18" font-weight="700" fill="#0f172a">
+    <text x="48" y="184">First step</text>
+    <text x="283" y="126">Emit 1: reward −1</text>
+    <text x="283" y="248">Emit 2: reward −1</text>
+    <text x="570" y="126">Next state: 4</text>
+    <text x="570" y="248">Next state: 1</text>
+  </g>
+  <g font-size="17" fill="#334155">
+    <text x="48" y="211">State stays at 1</text>
+    <text x="48" y="234">Sample a readout</text>
+    <text x="283" y="152">Feed back byte 1</text>
+    <text x="283" y="175">Transition multiplies by 4</text>
+    <text x="283" y="274">Feed back byte 2</text>
+    <text x="283" y="297">Transition multiplies by 1</text>
+    <text x="570" y="152">Emit 4 or 8</text>
+    <text x="570" y="175">Hit target 4 with probability q<tspan baseline-shift="sub" font-size="12">1</tspan></text>
+    <text x="570" y="274">Emit 1 or 2</text>
+    <text x="570" y="297">Target 4 is unreachable</text>
+  </g>
+  <text x="28" y="351" font-size="17" fill="#475569">The first readout changes which matrix bank is used for the second prediction.</text>
+</svg>

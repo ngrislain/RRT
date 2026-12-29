@@ -19,6 +19,9 @@ $$
 When $\mu\eta_n\leq1$, taking norms bounds the next iterate
 by a convex combination of $\|\theta_n\|$ and $G/\mu$.
 Induction gives $\|\theta_n\|\leq\max(\|\theta_0\|,G/\mu)$.
+
+![For constant $\mu\eta=1/4$, an upper bound starting at $3G/\mu$ contracts one quarter of its remaining distance to $G/\mu$ per step. The points are bounds, not measured iterates.](figures/regularized-logit-envelope.svg)
+
 The penalized objective is bounded above whenever $J$ is, its
 gradient has Lipschitz constant at most $L+\mu$ when $J$ has
 an $L$-Lipschitz gradient, and the regularized estimate has

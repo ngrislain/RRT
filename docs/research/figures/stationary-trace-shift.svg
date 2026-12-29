@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 293" width="100%"
+     role="img" aria-labelledby="title desc" font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif">
+  <title id="title">Stationarity shifts each score–reward pair</title>
+  <desc id="desc">The first row pairs the score at t with the reward at t plus k. The second row moves both left by k, pairing the score at t minus k with the reward at t. The joint law and coefficient delta to the k are unchanged.</desc>
+  <rect x="1" y="1" width="838" height="291" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="28" y="42" font-size="26" font-weight="700" fill="#0f172a">Stationarity shifts each score–reward pair</text>
+  <text x="28" y="69" font-size="17" fill="#475569">Shift both terms together; the lag k and discount weight stay the same.</text>
+  <g text-anchor="middle" font-size="17" fill="#334155">
+    <text x="248" y="108">t − k</text><text x="465" y="108">t</text><text x="682" y="108">t + k</text>
+  </g>
+  <path d="M248 116v128 M465 116v128 M682 116v128" stroke="#cbd5e1" stroke-dasharray="4 4"/>
+  <g font-size="17" font-weight="700" fill="#0f172a">
+    <text x="28" y="154">Future reward</text><text x="28" y="220">Past score</text>
+  </g>
+  <g fill="#eff6ff" stroke="#93c5fd">
+    <rect x="421" y="128" width="88" height="41" rx="7"/><rect x="204" y="194" width="88" height="41" rx="7"/>
+  </g>
+  <g fill="#f0fdfa" stroke="#99d5cb">
+    <rect x="638" y="128" width="88" height="41" rx="7"/><rect x="421" y="194" width="88" height="41" rx="7"/>
+  </g>
+  <path d="M517 148h113m-7-6 7 6-7 6 M300 214h113m-7-6 7 6-7 6"
+        fill="none" stroke="#64748b" stroke-width="2"/>
+  <g text-anchor="middle" font-size="17" fill="#0f172a">
+    <text x="465" y="154">Score</text><text x="682" y="154">Reward</text>
+    <text x="248" y="220">Score</text><text x="465" y="220">Reward</text>
+  </g>
+  <text x="28" y="269" font-size="17" fill="#475569">Equality is in expectation: the two products still differ along an individual path.</text>
+</svg>

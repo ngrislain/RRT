@@ -22,6 +22,8 @@ Continuity gives $B_{\tau_a}=a$ on a hit. Taking the infimum of the
 times with $B_t>a$ gives the same time almost surely: Brownian motion
 crosses above the level arbitrarily soon after reaching it.
 
+![Three sampled pairs of Brownian coordinates at level $a=1$. Each pair stops together when its triggering coordinate reaches the threshold. The sample grid has step $0.05$; straight lines interpolate between samples and can miss crossings between grid points.](figures/brownian-sampled-trajectories.svg)
+
 To find $\Pr(\tau_a\leq t)$, count the paths that reach $a$ by time $t$.
 Reflect the part of each path after its first hit. By the
 [reflection principle](https://ocw.mit.edu/courses/15-070j-advanced-stochastic-processes-fall-2013/aca1518a09539a09ddd37428ab0d0268_MIT15_070JF13_Lec7.pdf),
@@ -42,6 +44,8 @@ the event $a^2/G^2\leq t$ is $|G|\geq a/\sqrt{t}$.
 The CDF tends to one, so the hit occurs almost surely. But
 $\Pr(\tau_a>t)\sim \sqrt{2/\pi}\,a/\sqrt{t}$ as $t\to\infty$,
 so the mean time is infinite.
+
+![Analytic density and survival probability for the first crossing of $a=1$. The survival plot uses logarithmic axes and approaches a line of slope $-1/2$.](figures/brownian-first-passage-density.svg)
 
 # The other coordinates
 
@@ -79,6 +83,8 @@ location zero and scale $a$, so it has no finite mean or variance.
 When $m>1$ the coordinates are
 conditionally independent given $\tau_a$, but not independent
 unconditionally: they share the same random scale.
+
+![For $a=1$, one companion coordinate has normal density given a stop at $t=1$ or $t=4$. The unconditional Cauchy density decays more slowly in the tails.](figures/brownian-stopped-coordinate-density.svg)
 
 # A linear inequality with correlated coordinates
 
@@ -131,6 +137,10 @@ $\|X_t\|\geq a$ from inside the ball, the endpoint lies on the
 sphere even conditional on the time. The Gaussian argument above
 works because the stopping event uses only one projection and
 leaves an independent residual process.
+
+For state-dependent noise, see [the readout of a stopped linear diffusion](stopped-linear-diffusion.md).
+With one shared Brownian driver, a scalar trigger can fix the value
+of that driver at the stop, leaving no independent companion noise.
 
 For the [fixed-grid Gaussian score](gaussian-reinforce.md), the
 Gaussian variables are the increments on the chosen grid. An

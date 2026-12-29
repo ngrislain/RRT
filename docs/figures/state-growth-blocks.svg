@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 315" width="100%"
+     role="img" aria-labelledby="title desc" font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif">
+  <title id="title">Widen the state without changing the old computation</title>
+  <desc id="desc">The widened matrix has the original update A in the upper left, an identity in the lower right, and zero cross blocks. The stopping and readout rows see only the old coordinates, so paired old draws preserve both outputs.</desc>
+  <rect x="1" y="1" width="838" height="313" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="28" y="42" font-size="26" font-weight="700" fill="#0f172a">Widen the state without changing the old computation</text>
+  <text x="28" y="69" font-size="17" fill="#475569">Proposed initialization with fixed cross-block zeros and paired old draws.</text>
+  <g text-anchor="middle" fill="#334155" font-size="16" font-weight="700">
+    <text x="192" y="105">Old N bytes</text><text x="316" y="105">New k bytes</text>
+    <text x="254" y="281">Widened update matrix</text>
+  </g>
+  <g fill="#475569" font-size="16" text-anchor="end">
+    <text x="109" y="158">Old rows</text><text x="109" y="222">New rows</text>
+  </g>
+  <g stroke="#94a3b8">
+    <rect x="130" y="119" width="124" height="64" fill="#dbeafe"/>
+    <rect x="254" y="119" width="124" height="64" fill="#f8fafc"/>
+    <rect x="130" y="183" width="124" height="64" fill="#f8fafc"/>
+    <rect x="254" y="183" width="124" height="64" fill="#f0fdfa"/>
+  </g>
+  <g font-size="25" font-weight="700" fill="#0f172a" text-anchor="middle">
+    <text x="192" y="160">A</text><text x="316" y="160">0</text>
+    <text x="192" y="224">0</text><text x="316" y="224">I</text>
+  </g>
+  <path d="M389 151h51m-8-7 8 7-8 7" fill="none" stroke="#2563eb" stroke-width="2"/>
+  <rect x="451" y="119" width="354" height="128" rx="8" fill="#eff6ff" stroke="#93c5fd"/>
+  <g fill="#0f172a" font-size="17">
+    <text x="469" y="149" font-weight="700">Only the old coordinates affect:</text>
+    <text x="469" y="180">STOP test: (u, 0)</text>
+    <text x="469" y="209">Emitted byte: (v, 0)</text>
+  </g>
+  <text x="451" y="281" fill="#475569" font-size="16">New coordinates begin isolated.</text>
+</svg>

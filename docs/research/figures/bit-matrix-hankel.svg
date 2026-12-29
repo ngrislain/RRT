@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 264" width="100%"
+     role="img" aria-labelledby="title desc" font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif">
+  <title id="title">A shared state factors the Hankel matrix</title>
+  <desc id="desc">The prefix p maps the fixed initial vector to an N-coordinate state. Every suffix q reads that same state by the row v times M of q. The resulting prefix-by-suffix Hankel matrix has rank at most N.</desc>
+  <rect x="1" y="1" width="838" height="262" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="28" y="42" font-size="26" font-weight="700" fill="#0f172a">A shared state factors the Hankel matrix</text>
+  <text x="28" y="69" font-size="17" fill="#475569">Split a word into a prefix p and a suffix q.</text>
+  <g stroke="#cbd5e1" fill="#f8fafc">
+    <rect x="28" y="117" width="196" height="72" rx="8"/>
+    <rect x="314" y="117" width="212" height="72" rx="8" fill="#eff6ff" stroke="#93c5fd"/>
+    <rect x="616" y="117" width="196" height="72" rx="8" fill="#f0fdfa" stroke="#99d5cb"/>
+  </g>
+  <path d="M232 153h74m-7-6 7 6-7 6 M534 153h74m-7-6 7 6-7 6"
+        fill="none" stroke="#64748b" stroke-width="2"/>
+  <g text-anchor="middle" fill="#334155" font-size="15">
+    <text x="269" y="137">Apply M(p)</text><text x="571" y="137">Apply v M(q)</text>
+  </g>
+  <g text-anchor="middle" fill="#0f172a" font-size="18" font-weight="700">
+    <text x="126" y="146">Initial vector</text><text x="420" y="146">State after p</text>
+    <text x="714" y="146">Output after pq</text>
+  </g>
+  <g text-anchor="middle" fill="#334155" font-size="16">
+    <text x="126" y="172">s₀</text><text x="420" y="172">N coordinates</text>
+    <text x="714" y="172">Hankel entry H(p, q)</text>
+  </g>
+  <text x="28" y="229" fill="#475569" font-size="17">All suffixes act on the same N coordinates, so the Hankel rank is at most N.</text>
+</svg>

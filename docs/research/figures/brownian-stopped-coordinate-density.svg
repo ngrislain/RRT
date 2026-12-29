@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 358" width="100%"
+     role="img" aria-labelledby="title desc"
+     font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif">
+  <title id="title">Conditional Gaussian and unconditional Cauchy densities</title>
+  <desc id="desc">
+    At threshold one, one independent stopped coordinate has a normal density
+    with variance one when the stop is at time one, and variance four when the
+    stop is at time four. The unconditional density is standard Cauchy. Its
+    peak is between the two normal peaks, and its tails decay more slowly
+    than either Gaussian tail.
+  </desc>
+  <!-- Analytic density samples: x = 468 + 66y, vertical position = 294 - 405f(y). -->
+  <rect x="1" y="1" width="878" height="356" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="28" y="42" fill="#0f172a" font-size="27" font-weight="700">Density of a stopped companion coordinate</text>
+  <text x="28" y="68" fill="#475569" font-size="17">At level a = 1, mixing over all stop times changes the shape of the density.</text>
+
+  <g fill="none" stroke-width="2.8" stroke-linecap="round">
+    <path d="M72 96H102" stroke="#2563eb" stroke-dasharray="8 5"/>
+    <path d="M310 96H340" stroke="#b45309" stroke-dasharray="2 5"/>
+    <path d="M556 96H586" stroke="#7c3aed"/>
+  </g>
+  <g fill="#334155" font-size="16">
+    <text x="112" y="102">Given τ = 1: normal, var 1</text>
+    <text x="350" y="102">Given τ = 4: normal, var 4</text>
+    <text x="596" y="102">Unconditional: Cauchy</text>
+  </g>
+
+  <g fill="none">
+    <path d="M72 132H864 M72 172.5H864 M72 213H864 M72 253.5H864
+             M204 132V294 M336 132V294 M468 132V294 M600 132V294 M732 132V294 M864 132V294"
+          stroke="#e2e8f0"/>
+    <path d="M72 132V294H864 M72 294v5 M204 294v5 M336 294v5 M468 294v5 M600 294v5 M732 294v5 M864 294v5"
+          stroke="#64748b" stroke-width="1.3"/>
+  </g>
+  <g fill="#334155" font-size="16" text-anchor="end">
+    <text x="62" y="138">0.4</text>
+    <text x="62" y="178.5">0.3</text>
+    <text x="62" y="219">0.2</text>
+    <text x="62" y="259.5">0.1</text>
+    <text x="62" y="300">0</text>
+  </g>
+  <g fill="#334155" font-size="16" text-anchor="middle">
+    <text x="72" y="318">−6</text>
+    <text x="204" y="318">−4</text>
+    <text x="336" y="318">−2</text>
+    <text x="468" y="318">0</text>
+    <text x="600" y="318">2</text>
+    <text x="732" y="318">4</text>
+    <text x="864" y="318">6</text>
+    <text x="468" y="343" font-weight="600">Stopped coordinate y</text>
+  </g>
+
+  <g fill="none" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+    <polyline stroke="#2563eb" stroke-dasharray="8 5" points="
+      72,294 171,294 204,293.9 237,293.6 253.5,293.2 270,292.2 286.5,290.3 303,286.9
+      319.5,281.1 336,272.1 352.5,259.1 369,241.5 377.2,231.2 385.5,220 393.8,208.2 402,196
+      410.2,183.8 418.5,172 426.8,161.1 435,151.4 443.2,143.4 451.5,137.4 459.8,133.7 468,132.4
+      476.2,133.7 484.5,137.4 492.8,143.4 501,151.4 509.2,161.1 517.5,172 525.8,183.8 534,196
+      542.2,208.2 550.5,220 558.8,231.2 567,241.5 583.5,259.1 600,272.1 616.5,281.1 633,286.9
+      649.5,290.3 666,292.2 682.5,293.2 699,293.6 732,293.9 765,294 864,294"/>
+    <polyline stroke="#b45309" stroke-dasharray="2 5" points="
+      72,293.1 105,292.2 138,290.5 171,287.6 204,283.1 237,276.5 253.5,272.4 270,267.8
+      286.5,262.6 303,257 319.5,251.1 336,245 352.5,238.9 369,233 385.5,227.5 402,222.7
+      418.5,218.7 435,215.7 451.5,213.8 468,213.2 484.5,213.8 501,215.7 517.5,218.7 534,222.7
+      550.5,227.5 567,233 583.5,238.9 600,245 616.5,251.1 633,257 649.5,262.6 666,267.8
+      682.5,272.4 699,276.5 732,283.1 765,287.6 798,290.5 831,292.2 864,293.1"/>
+    <polyline stroke="#7c3aed" points="
+      72,290.5 105,289.9 138,289 171,287.9 204,286.4 237,284.3 253.5,282.9 270,281.1
+      286.5,278.9 303,276.2 319.5,272.7 336,268.2 352.5,262.3 369,254.3 377.2,249.4 385.5,243.7
+      393.8,237.1 402,229.5 410.2,221 418.5,211.5 426.8,201.3 435,190.9 443.2,181 451.5,172.7
+      459.8,167.1 468,165.1 476.2,167.1 484.5,172.7 492.8,181 501,190.9 509.2,201.3 517.5,211.5
+      525.8,221 534,229.5 542.2,237.1 550.5,243.7 558.8,249.4 567,254.3 583.5,262.3 600,268.2
+      616.5,272.7 633,276.2 649.5,278.9 666,281.1 682.5,282.9 699,284.3 732,286.4 765,287.9
+      798,289 831,289.9 864,290.5"/>
+  </g>
+</svg>

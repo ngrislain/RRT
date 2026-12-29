@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 324" width="100%"
+     role="img" aria-labelledby="title desc" font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif">
+  <title id="title">Rotation and fixed axis of an integer skew generator</title>
+  <desc id="desc">For the sum of A one two and A two three, q is the difference of the first and third coordinate vectors divided by square root of two, and p is the second coordinate vector. The exponential rotates q clockwise toward minus p and then minus q. The sum of the first and third coordinate vectors is fixed. At the half turn, the exponential swaps the first and third vectors and negates the second.</desc>
+  <rect x="1" y="1" width="838" height="322" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="28" y="42" font-size="26" font-weight="700" fill="#0f172a">An integer generator gives a planar rotation</text>
+  <text x="28" y="69" font-size="17" fill="#475569">Example: S = A(1,2) + A(2,3), with angular speed √2.</text>
+  <path d="M99 196H340 M218 104V283" stroke="#94a3b8" stroke-width="1.3"/>
+  <circle cx="218" cy="196" r="74" fill="none" stroke="#cbd5e1" stroke-width="1.5" stroke-dasharray="5 4"/>
+  <path d="M292 196A74 74 0 0 1 218 270A74 74 0 0 1 144 196" fill="none" stroke="#2563eb" stroke-width="3"/>
+  <path d="M247 269l-10-2 6-7 M146 211l-2-10 8 4" fill="none" stroke="#2563eb" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <g fill="#2563eb">
+    <circle cx="292" cy="196" r="4.5"/><circle cx="218" cy="270" r="4.5"/><circle cx="144" cy="196" r="4.5"/>
+  </g>
+  <g fill="#0f172a" font-size="17" font-weight="700">
+    <text x="228" y="115">p</text><text x="302" y="191">q</text>
+    <text x="130" y="189" text-anchor="end">−q</text>
+    <text x="231" y="286">−p</text>
+  </g>
+  <text x="218" y="307" text-anchor="middle" font-size="16" fill="#475569">Rotation plane</text>
+  <rect x="376" y="94" width="436" height="91" rx="8" fill="#eff6ff" stroke="#93c5fd"/>
+  <rect x="376" y="198" width="436" height="88" rx="8" fill="#f0fdfa" stroke="#99d5cb"/>
+  <g font-size="17" fill="#0f172a">
+    <text x="395" y="124" font-weight="700">Rotating directions</text>
+    <text x="395" y="151">q = (e₁ − e₃)/√2 and p = e₂</text>
+    <text x="395" y="172" font-size="15" fill="#334155">At a half turn, q and p both reverse sign.</text>
+    <text x="395" y="228" font-weight="700">Fixed direction</text>
+    <text x="395" y="255">e₁ + e₃ stays fixed at every time.</text>
+  </g>
+</svg>

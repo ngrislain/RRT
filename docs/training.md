@@ -141,6 +141,8 @@ and output kernels are compiled on the selected GPU. The host
 scheduler checks progress once per round; it does not
 advance the input stream or optimizer until the block is scored.
 
+![A buffered rollout with independent lane cursors. The first completed lane starts the grace period; the shared deadline ends the remaining work.](figures/buffered-rounds.svg)
+
 The sum of the scheduled `--max-updates` values in the block is the
 hard limit on parallel rounds that apply any matrix. In the example,
 that limit is $16\times4=64$. If the first lane finishes after 20

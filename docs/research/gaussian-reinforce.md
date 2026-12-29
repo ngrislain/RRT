@@ -73,6 +73,8 @@ $$
   =\varphi(1)u.
 $$
 
+![The shaded standard-normal tail is the probability of reward one at zero mean. The density $\varphi(1)$ at the threshold is the derivative along $u$.](figures/gaussian-threshold-reward.svg)
+
 This handles the discontinuous reward without differentiating the
 indicator. For a Brownian rollout on a fixed grid, a stopped reward can
 similarly be a function of the vector of Gaussian increments, with the

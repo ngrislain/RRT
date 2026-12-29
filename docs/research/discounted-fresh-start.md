@@ -77,9 +77,11 @@ $$
 \|\nabla J_\delta-\nabla J_{\delta,H}\|
   &\leq RD\sum_{t=H}^{\infty}(t+1)\delta^t\\
   &= RD\,\delta^H
-     \left(\frac{H+1}{1-\delta}+\frac{\delta}{(1-\delta)^2}\right).
+    \left(\frac{H+1}{1-\delta}+\frac{\delta}{(1-\delta)^2}\right).
 \end{aligned}
 $$
+
+![The analytic truncation bound divided by $RD$. A larger discount $\delta$ requires retaining more ticks for the same bound.](figures/fresh-start-tail-bound.svg)
 
 This bound applies to truncation from a fresh start. The error
 from conditioning on carried state is a different quantity; see

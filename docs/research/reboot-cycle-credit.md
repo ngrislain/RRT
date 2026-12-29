@@ -72,6 +72,8 @@ exchanging expectation and sum. At $\gamma=1$ and $\rho=1/4$, a
 reward three ticks after boot has weight $(3/4)^3$ in expectation,
 even though it has weight one whenever it occurs in a realized cycle.
 
+![With $\rho=1/4$ the survival weights are $(3/4)^t$, so about 42% of cycles reach tick three. For $\gamma=1$ those weights are the effective discount.](figures/reboot-cycle-survival.svg)
+
 For independent identically distributed cycles at $\gamma=1$,
 the strong law gives the long-run reward per tick as the ratio of
 expected cycle reward to expected length. The tail-sum formula gives

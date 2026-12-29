@@ -22,6 +22,8 @@ $$
 b_j^\star=\frac{\mathbb E[F S_j^2]}{\mathbb E[S_j^2]}.
 $$
 
+![Worked example: if $X$ is Bernoulli with $p=1/4$, $F=X$, and $S_j=X-p$, the second moment is minimized at $a=3/4$. The mean return is only $1/4$.](figures/baseline-second-moment.svg)
+
 If $\mathbb E[S_j^2]=0$, the contribution is zero almost surely.
 This optimum is for one coordinate; the trainer uses a shared
 baseline built from historical lane rewards. A peer's reward in

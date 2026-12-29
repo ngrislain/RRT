@@ -24,6 +24,8 @@ Setting the first bit to one instead of zero raises the conditional
 mean from $11/2$ to $7$, so its logit derivative is
 $(7-11/2)(3/16)=9/32$.
 
+![The exact output probabilities for the two-bit example. Weighting the matching-bit count of each byte by its probability gives $47/8$.](figures/conditional-readout-pmf.svg)
+
 A proposed estimator would sample the state and average over the
 readout for immediate reward. If feedback affects later states,
 the return still depends on the realized feedback. Feeding back

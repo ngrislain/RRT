@@ -14,6 +14,8 @@ The score would then use the conditional probabilities at each draw,
 including their dependence on the starting logits through the
 adaptation rule.
 
+![In the proposed rollout, each lane starts from shared logits and uses its own reward to adapt the logits for its next readout.](figures/adaptive-readout-flow.svg)
+
 [PPO rollout reuse](../ppo-vs-reinforce.md) addresses a separate
 question: how to make more than one optimizer step from the same
 sampled draws.

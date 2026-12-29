@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 300" width="100%"
+     role="img" aria-labelledby="title desc" font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif">
+  <title id="title">How elementary skew matrices compose</title>
+  <desc id="desc">For three distinct indices i, j, and k, A(j,k) sends the k basis vector to the j basis vector, then A(i,j) sends it to the i basis vector. In the reverse product, A(i,j) sends the i basis vector to minus the j basis vector, then A(j,k) sends it to the k basis vector. All other input basis vectors are sent to zero in each product.</desc>
+  <rect x="1" y="1" width="838" height="298" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="28" y="42" font-size="26" font-weight="700" fill="#0f172a">The shared index is the intermediate coordinate</text>
+  <text x="28" y="69" font-size="17" fill="#475569">For distinct i, j, and k, apply the right-hand matrix first.</text>
+  <path d="M28 171H812" stroke="#e2e8f0"/>
+  <g fill="#eff6ff" stroke="#93c5fd">
+    <rect x="219" y="112" width="86" height="43" rx="7"/>
+    <rect x="440" y="112" width="86" height="43" rx="7"/>
+    <rect x="661" y="112" width="86" height="43" rx="7"/>
+  </g>
+  <g fill="#f0fdfa" stroke="#99d5cb">
+    <rect x="219" y="213" width="86" height="43" rx="7"/>
+    <rect x="440" y="213" width="86" height="43" rx="7"/>
+    <rect x="661" y="213" width="86" height="43" rx="7"/>
+  </g>
+  <g stroke="#64748b" stroke-width="2" fill="none">
+    <path d="M314 133H431m-7-6 7 6-7 6 M535 133H652m-7-6 7 6-7 6"/>
+    <path d="M314 234H431m-7-6 7 6-7 6 M535 234H652m-7-6 7 6-7 6"/>
+  </g>
+  <g font-size="17" fill="#334155" text-anchor="middle">
+    <text x="372" y="120">A(j,k)</text><text x="593" y="120">A(i,j)</text>
+    <text x="372" y="221">A(i,j)</text><text x="593" y="221">A(j,k)</text>
+  </g>
+  <g font-size="19" font-weight="700" fill="#0f172a">
+    <text x="28" y="139">A(i,j) A(j,k)</text>
+    <text x="28" y="240">A(j,k) A(i,j)</text>
+    <g text-anchor="middle">
+      <text x="262" y="140">e(k)</text><text x="483" y="140">e(j)</text><text x="704" y="140">e(i)</text>
+      <text x="262" y="241">e(i)</text><text x="483" y="241">−e(j)</text><text x="704" y="241">e(k)</text>
+    </g>
+  </g>
+  <text x="28" y="283" font-size="17" fill="#475569">Each product sends all the other input basis vectors to zero.</text>
+</svg>

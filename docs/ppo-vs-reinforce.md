@@ -68,6 +68,8 @@ the clip interval. Clipping each bit separately defines a different
 objective, even with a shared advantage. The reward can depend on
 interactions between bits even when their sampling is independent.
 
+![The joint ratio grows as $1.01^n$. It crosses the positive-advantage clipping threshold at 19 bits and reaches about 2.70 at 100 bits.](figures/ppo-joint-ratio.svg)
+
 ## Translation to RRT
 
 The [online trainer](training.md#joint-reward-credit) already sums

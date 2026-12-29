@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 304" width="100%"
+     role="img" aria-labelledby="title desc" font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif">
+  <title id="title">The central coordinate distinguishes the two orders</title>
+  <desc id="desc">In the integer Heisenberg group, XY has coordinates one, one, one and YX has coordinates one, one, zero. Both project to one, one in the additive quotient. Multiplying YX by the central commutator Z adds one to the last coordinate and gives XY.</desc>
+  <rect x="1" y="1" width="838" height="302" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="28" y="42" font-size="26" font-weight="700" fill="#0f172a">The central coordinate distinguishes the two orders</text>
+  <text x="28" y="69" font-size="17" fill="#475569">The additive quotient keeps displacement and forgets the central shift.</text>
+  <rect x="36" y="103" width="264" height="54" rx="8" fill="#eff6ff" stroke="#93c5fd"/>
+  <rect x="36" y="216" width="264" height="54" rx="8" fill="#eff6ff" stroke="#93c5fd"/>
+  <rect x="553" y="146" width="250" height="83" rx="8" fill="#f0fdfa" stroke="#99d5cb"/>
+  <path d="M168 207v-42m-6 7 6-7 6 7" fill="none" stroke="#a64b06" stroke-width="2"/>
+  <path d="M307 130c104 0 135 38 238 38m-7-6 7 6-7 6
+           M307 243c104 0 135-36 238-36m-7-6 7 6-7 6"
+        fill="none" stroke="#64748b" stroke-width="2"/>
+  <g fill="#0f172a" font-size="19" font-weight="700" text-anchor="middle">
+    <text x="168" y="137">XY = H(1, 1, 1)</text>
+    <text x="168" y="250">YX = H(1, 1, 0)</text>
+    <text x="678" y="202">(1, 1)</text>
+  </g>
+  <g fill="#334155" font-size="17">
+    <text x="186" y="191" fill="#92400e">Multiply by Z</text>
+    <text x="426" y="193" text-anchor="middle">Drop z</text>
+    <text x="678" y="173" text-anchor="middle">Additive quotient</text>
+  </g>
+</svg>

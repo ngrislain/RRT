@@ -66,6 +66,8 @@ A_{t,i} & 0\\
 \end{pmatrix}.
 $$
 
+![Block-diagonal initialization preserves the original coordinate updates. Zero extensions on the stopping and readout rows leave both computations unchanged.](figures/state-growth-blocks.svg)
+
 Copy the old **Bernoulli logits** into the corresponding prefix or
 top-left block of each tensor. Keep the old clock coordinate where it
 was; do not reinitialize it at the end of the wider state. The new

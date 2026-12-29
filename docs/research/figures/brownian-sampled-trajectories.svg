@@ -1,0 +1,116 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 446" width="100%"
+     role="img" aria-labelledby="title desc"
+     font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif">
+  <title id="title">Three Brownian paths stopped at first crossing</title>
+  <desc id="desc">
+    Three sampled pairs of independent Brownian coordinates start at zero. In the top
+    panel their triggering coordinates reach level one at about 0.45, 1.55, and 3.21.
+    The lower panel stops each companion coordinate at the same time as its triggering
+    coordinate, giving endpoints of about 0.10, minus 1.42, and 0.34, respectively.
+    Lines join grid samples, with interpolation at the crossing.
+  </desc>
+  <!-- Sample points: Python random.Random(646). For each pair, on steps of 0.05,
+       draw gauss(0, 1) for B then Y, multiply each by sqrt(0.05), and accumulate.
+       At the first grid value B >= 1, interpolate both coordinates on that step.
+       Pairs are drawn in blue, orange, green order. x = 82 + 189t. -->
+  <rect x="1" y="1" width="878" height="444" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <g fill="#0f172a">
+    <text x="28" y="42" font-size="27" font-weight="700">Sampled Brownian trajectories</text>
+    <text x="28" y="68" font-size="17" fill="#475569">Each color pairs a triggering coordinate with an independent companion.</text>
+    <text x="82" y="94" font-size="17" font-weight="700">Triggering coordinate B</text>
+    <text x="82" y="248" font-size="17" font-weight="700">Companion coordinate Y</text>
+  </g>
+
+  <g fill="none">
+    <path d="M271 118V210 M460 118V210 M649 118V210 M838 118V210
+             M271 272V376 M460 272V376 M649 272V376 M838 272V376
+             M82 158H838 M82 198H838 M82 288H838 M82 313H838 M82 338H838 M82 363H838"
+          stroke="#e2e8f0"/>
+    <path d="M82 118V210H838 M82 272V376H838
+             M82 376v5 M271 376v5 M460 376v5 M649 376v5 M838 376v5"
+          stroke="#64748b" stroke-width="1.3"/>
+    <path d="M82 118H838" stroke="#475569" stroke-width="1.5" stroke-dasharray="7 5"/>
+    <path d="M167.4 118V210 M374.8 118V210 M688.4 118V210
+             M167.4 272V376 M374.8 272V376 M688.4 272V376"
+          stroke="#94a3b8" stroke-width="1.2" stroke-dasharray="3 4"/>
+  </g>
+  <g fill="#334155" font-size="16" text-anchor="end">
+    <text x="72" y="124">a = 1</text>
+    <text x="72" y="164">0</text>
+    <text x="72" y="204">−1</text>
+    <text x="72" y="294">1</text>
+    <text x="72" y="319">0</text>
+    <text x="72" y="344">−1</text>
+    <text x="72" y="369">−2</text>
+  </g>
+
+  <g fill="none" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round">
+    <g stroke="#2563eb">
+      <polyline points="
+        82,158 91.5,168.7 100.9,173.6 110.4,169.4 119.8,183.7 129.2,177.6 138.7,186.6 148.2,191.6
+        157.6,189.7 167.1,189.7 176.5,182.4 185.9,189.5 195.4,193 204.9,181.9 214.3,189.5 223.8,167.4
+        233.2,167.4 242.7,152.1 252.1,149.7 261.6,170.1 271,168.9 280.5,165.2 289.9,165.2 299.4,157.1
+        308.8,168.5 318.2,165.4 327.7,169.2 337.1,165.7 346.6,165.6 356.1,151.6 365.5,128.5 374.8,118"/>
+      <polyline points="
+        82,313 91.5,316.3 100.9,310.2 110.4,301.6 119.8,303.5 129.2,308 138.7,302.2 148.2,296
+        157.6,300.1 167.1,309 176.5,314.2 185.9,313.6 195.4,316.3 204.9,322.6 214.3,313.9 223.8,317.3
+        233.2,321.8 242.7,325 252.1,324.6 261.6,321.8 271,336 280.5,342.3 289.9,344 299.4,348.9
+        308.8,347.2 318.2,353.9 327.7,343.6 337.1,341.9 346.6,343.3 356.1,351.6 365.5,347.9 374.8,348.6"/>
+    </g>
+    <g stroke="#b45309">
+      <polyline points="
+        82,158 91.5,167.3 100.9,169.1 110.4,160.1 119.8,163 129.2,152.5 138.7,150.4 148.2,151.6
+        157.6,161.9 167.1,166.9 176.5,158.1 185.9,154 195.4,155.7 204.9,156.2 214.3,168 223.8,165.5
+        233.2,168.8 242.7,174.3 252.1,184 261.6,167.1 271,167.2 280.5,155.8 289.9,159.1 299.4,169.1
+        308.8,164.7 318.2,165 327.7,162.8 337.1,158.6 346.6,156.5 356.1,163.5 365.5,165.9 374.9,165
+        384.4,175.5 393.9,162.7 403.3,136.3 412.8,136.6 422.2,132.6 431.7,134.8 441.1,137.1 450.6,136.6
+        460,140.7 469.5,158.6 478.9,171 488.3,162.8 497.8,170.8 507.2,180.1 516.7,166.2 526.2,172.6
+        535.6,151.8 545,152.4 554.5,155 564,170.2 573.4,162.5 582.9,174.5 592.3,176.7 601.8,163.7
+        611.2,168.2 620.6,166.5 630.1,161.7 639.6,158.7 649,149.4 658.5,139.8 667.9,139.4 677.4,134.7
+        686.8,120.4 688.4,118"/>
+      <polyline points="
+        82,313 91.5,310.3 100.9,310.7 110.4,313.1 119.8,315.7 129.2,316.5 138.7,313 148.2,304.6
+        157.6,312.7 167.1,305.3 176.5,310.8 185.9,300.4 195.4,307.1 204.9,314.7 214.3,315.3 223.8,324.9
+        233.2,332.6 242.7,334.1 252.1,334 261.6,336.4 271,333.7 280.5,342 289.9,339.9 299.4,337
+        308.8,333.5 318.2,333.4 327.7,330 337.1,324.2 346.6,318.5 356.1,315.8 365.5,317.3 374.9,321.6
+        384.4,316.8 393.9,316.1 403.3,335.7 412.8,340.2 422.2,336.9 431.7,335.2 441.1,325 450.6,320.5
+        460,334 469.5,336.2 478.9,337.2 488.3,337.9 497.8,337.9 507.2,335.6 516.7,334 526.2,331.5
+        535.6,329.4 545,331.4 554.5,335.5 564,337 573.4,341.7 582.9,335 592.3,334.6 601.8,330.6
+        611.2,330.8 620.6,329.9 630.1,331.1 639.6,334.4 649,319.7 658.5,319.4 667.9,313 677.4,311.8
+        686.8,304 688.4,304.5"/>
+    </g>
+    <g stroke="#087c71">
+      <polyline points="
+        82,158 91.5,149.9 100.9,139.8 110.4,127.1 119.8,125 129.2,128.3 138.7,137.8 148.2,133.9
+        157.6,138.1 167.1,118.6 167.4,118"/>
+      <polyline points="
+        82,313 91.5,312 100.9,315.2 110.4,305.7 119.8,316.7 129.2,322.3 138.7,323.7 148.2,323.2
+        157.6,322.4 167.1,310.8 167.4,310.6"/>
+    </g>
+  </g>
+  <g font-size="16" text-anchor="middle" font-weight="700">
+    <g fill="#087c71">
+      <text x="167.4" y="110">τ ≈ 0.45</text>
+      <circle cx="167.4" cy="118" r="4"/>
+      <circle cx="167.4" cy="310.6" r="4"/>
+    </g>
+    <g fill="#2563eb">
+      <text x="374.8" y="110">τ ≈ 1.55</text>
+      <circle cx="374.8" cy="118" r="4"/>
+      <circle cx="374.8" cy="348.6" r="4"/>
+    </g>
+    <g fill="#b45309">
+      <text x="688.4" y="110">τ ≈ 3.21</text>
+      <circle cx="688.4" cy="118" r="4"/>
+      <circle cx="688.4" cy="304.5" r="4"/>
+    </g>
+  </g>
+  <g fill="#334155" font-size="16" text-anchor="middle">
+    <text x="82" y="403">0</text>
+    <text x="271" y="403">1</text>
+    <text x="460" y="403">2</text>
+    <text x="649" y="403">3</text>
+    <text x="838" y="403">4</text>
+    <text x="460" y="428" font-weight="600">Time t</text>
+  </g>
+</svg>

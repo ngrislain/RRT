@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 313" width="100%"
+     role="img" aria-labelledby="title desc" font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif">
+  <title id="title">Reboot risk acts like a discount</title>
+  <desc id="desc">With reboot probability one quarter, the chance a cycle reaches tick t is three quarters to the power t. The bars begin at one, decline geometrically, and highlight about 0.422 at tick three.</desc>
+  <rect x="1" y="1" width="838" height="311" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="28" y="42" font-size="26" font-weight="700" fill="#0f172a">Reboot risk acts like a discount</text>
+  <text x="28" y="69" font-size="17" fill="#475569">Probability the boot cycle reaches tick t when the reboot probability is 1/4</text>
+  <path d="M76 94H810 M76 165H810 M76 200.5H810" stroke="#e2e8f0" fill="none"/>
+  <g fill="#93c5fd">
+    <rect x="92" y="94" width="40" height="142"/><rect x="174" y="129.5" width="40" height="106.5"/>
+    <rect x="256" y="156.1" width="40" height="79.9"/><rect x="338" y="176.1" width="40" height="59.9" fill="#2563eb"/>
+    <rect x="420" y="191.1" width="40" height="44.9"/><rect x="502" y="202.3" width="40" height="33.7"/>
+    <rect x="584" y="210.7" width="40" height="25.3"/><rect x="666" y="217" width="40" height="19"/>
+    <rect x="748" y="221.8" width="40" height="14.2"/>
+  </g>
+  <path d="M76 94V236H810" stroke="#64748b" fill="none"/>
+  <g fill="#334155" font-size="16" text-anchor="end">
+    <text x="66" y="100">1</text><text x="66" y="171">0.50</text><text x="66" y="206">0.25</text><text x="66" y="242">0</text>
+  </g>
+  <g fill="#334155" font-size="16" text-anchor="middle">
+    <text x="112" y="260">0</text><text x="194" y="260">1</text><text x="276" y="260">2</text>
+    <text x="358" y="260" font-weight="700">3</text><text x="440" y="260">4</text><text x="522" y="260">5</text>
+    <text x="604" y="260">6</text><text x="686" y="260">7</text><text x="768" y="260">8</text>
+    <text x="440" y="291" font-weight="700">Ticks since boot</text>
+    <text x="358" y="166" fill="#1e3a8a" font-weight="700">0.422</text>
+  </g>
+</svg>

@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 288" width="100%"
+     role="img" aria-labelledby="title desc" font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif">
+  <title id="title">From input bytes to updated logits</title>
+  <desc id="desc">Observed bytes feed the sampled byte-state recurrence. The trainer scores a buffered block of predictions and uses REINFORCE to update the logits for the next block. The architecture and training guides cover the two halves of this flow.</desc>
+  <rect x="1" y="1" width="838" height="286" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="28" y="42" font-size="26" font-weight="700" fill="#0f172a">From input bytes to updated logits</text>
+  <text x="28" y="69" font-size="17" fill="#475569">The report connects four stages of the online training loop.</text>
+  <g stroke="#cbd5e1" fill="#f8fafc">
+    <rect x="28" y="100" width="169" height="82" rx="8"/>
+    <rect x="233" y="100" width="169" height="82" rx="8" fill="#eff6ff" stroke="#93c5fd"/>
+    <rect x="438" y="100" width="169" height="82" rx="8" fill="#f0fdfa" stroke="#99d5cb"/>
+    <rect x="643" y="100" width="169" height="82" rx="8" fill="#f0fdfa" stroke="#99d5cb"/>
+  </g>
+  <g fill="none" stroke="#64748b" stroke-width="2">
+    <path d="M203 140h23m-6-6 6 6-6 6 M408 140h23m-6-6 6 6-6 6 M613 140h23m-6-6 6 6-6 6"/>
+    <path d="M727 186v32H317v-32m-6 6 6-6 6 6" stroke-dasharray="5 4"/>
+  </g>
+  <g text-anchor="middle" fill="#0f172a">
+    <g font-size="18" font-weight="700">
+      <text x="112" y="133">Input bytes</text><text x="317" y="133">Byte-state model</text>
+      <text x="522" y="133">Buffered rewards</text><text x="727" y="133">Optimizer step</text>
+    </g>
+    <g font-size="15" fill="#334155">
+      <text x="112" y="157">Read the stream</text><text x="317" y="157">Sample until STOP</text>
+      <text x="522" y="157">Score next bytes</text><text x="727" y="157">Apply REINFORCE</text>
+      <text x="522" y="242">Updated logits govern the next block</text>
+    </g>
+  </g>
+  <text x="28" y="269" font-size="16" fill="#475569">Architecture explains the recurrence; Online training explains scoring and updates.</text>
+</svg>

@@ -19,6 +19,8 @@ $$
   = \mathbb E\!\left[r_t\sum_{k\geq0}\delta^k z_{t-k}\right].
 $$
 
+![Shifting both terms back by $k$ turns a future reward paired with the current score into a current reward paired with a past score. Stationarity preserves the pair's law.](figures/stationary-trace-shift.svg)
+
 The past score weights sum to $1/(1-\delta)$, so a normalized
 exponential average multiplies the score sum by $1-\delta$.
 The identity concerns expected per-decision terms under stationarity.

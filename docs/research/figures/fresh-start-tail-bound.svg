@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 318" width="100%"
+     role="img" aria-labelledby="title desc" font-family="Arial, Liberation Sans, DejaVu Sans, sans-serif">
+  <title id="title">Discount controls the truncation bound</title>
+  <desc id="desc">The analytic omitted-gradient bound divided by R D is plotted against the number of retained ticks, on a log scale. At eighteen ticks the bound with discount one half is near 0.00015, while with discount three quarters it is near 0.50.</desc>
+  <rect x="1" y="1" width="838" height="316" rx="12" fill="#fff" stroke="#cbd5e1"/>
+  <text x="28" y="42" font-size="26" font-weight="700" fill="#0f172a">Discount controls the truncation bound</text>
+  <text x="28" y="66" font-size="17" fill="#475569">Analytic bound on the omitted gradient, divided by RD (log scale)</text>
+  <path d="M80 86H800 M80 136H800 M80 186H800 M320 86V236 M560 86V236 M800 86V236"
+        fill="none" stroke="#e2e8f0"/>
+  <path d="M80 86V236H800" fill="none" stroke="#64748b"/>
+  <g fill="none" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+    <polyline stroke="#2563eb"
+      points="80,120.9 120,124.1 160,128.5 200,133.6 240,139.1 280,145 320,151.1 360,157.3
+              400,163.7 440,170.2 480,176.8 520,183.4 560,190.1 600,196.9 640,203.7 680,210.6
+              720,217.5 760,224.4 800,231.4"/>
+    <polyline stroke="#a64b06" stroke-dasharray="7 5"
+      points="80,105.9 120,106.6 160,107.7 200,109.2 240,110.9 280,112.7 320,114.7 360,116.8
+              400,119 440,121.2 480,123.5 520,125.9 560,128.3 600,130.8 640,133.3 680,135.8
+              720,138.4 760,141 800,143.6"/>
+  </g>
+  <g text-anchor="end" font-size="16" fill="#334155">
+    <text x="71" y="92">100</text><text x="71" y="142">1</text>
+    <text x="71" y="192">0.01</text><text x="71" y="242">0.0001</text>
+  </g>
+  <g text-anchor="middle" font-size="16" fill="#334155">
+    <text x="80" y="261">0</text><text x="320" y="261">6</text><text x="560" y="261">12</text><text x="800" y="261">18</text>
+    <text x="440" y="287" font-weight="700">Retained ticks H</text>
+  </g>
+  <g font-size="16" font-weight="700" text-anchor="end">
+    <text x="787" y="131" fill="#92400e">δ = 0.75</text>
+    <text x="787" y="215" fill="#1e3a8a">δ = 0.50</text>
+  </g>
+</svg>
