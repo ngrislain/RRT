@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="263" viewBox="0 0 920 263">
+  <title>Forecast before observing each target</title>
+  <desc>Read A and save a distribution. B arrives and scores that distribution. Update using B, then read B to forecast C. C scores the second forecast.</desc>
+  <rect width="920" height="263" rx="15" fill="#f6f9fc"/>
+  <g font-family="Arial, sans-serif" fill="#18334e" text-anchor="middle">
+    <g font-size="20" font-weight="bold">
+      <text x="153" y="35">A arrives</text>
+      <text x="460" y="35">B arrives</text>
+      <text x="765" y="35">C arrives</text>
+    </g>
+    <path d="M307 18v227M613 18v227" stroke="#b0bfd0" stroke-dasharray="5 5"/>
+    <g fill="#dae9fb">
+      <rect x="23" y="51" width="260" height="68" rx="10"/>
+      <rect x="330" y="162" width="260" height="68" rx="10"/>
+    </g>
+    <g fill="#cdeee3">
+      <rect x="330" y="51" width="260" height="68" rx="10"/>
+      <rect x="635" y="162" width="260" height="68" rx="10"/>
+    </g>
+    <path d="M283 85h35M460 119v31M590 196h33" stroke="#285575" stroke-width="3"/>
+    <path d="M317 78l13 7-13 7zM453 149l7 13 7-13zM622 189l13 7-13 7z" fill="#285575"/>
+    <g font-size="19">
+      <text x="153" y="79">Read A</text><text x="153" y="103">Save forecast p</text>
+      <text x="460" y="79">Score −log p(B)</text><text x="460" y="103">Update parameters</text>
+      <text x="460" y="190">Read B</text><text x="460" y="214">Save forecast q</text>
+      <text x="765" y="190">Score −log q(C)</text><text x="765" y="214">Update parameters</text>
+    </g>
+    <g font-size="17" fill="#445e75">
+      <text x="153" y="187">One update per target</text>
+      <text x="153" y="210">in this example</text>
+      <text x="765" y="78">B is both the first target</text>
+      <text x="765" y="101">and the second input.</text>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="278" viewBox="0 0 880 278">
+  <title>Forward states and backward probabilities for a first hit at step three</title>
+  <desc>The control coordinate visits zero, minus one, zero and one. Working backward, the first-hit probabilities are one, p, p squared and (1 minus p) times p squared.</desc>
+  <rect width="880" height="278" rx="16" fill="#f7fafc"/>
+  <g font-family="Arial, sans-serif" fill="#19324c">
+    <g font-size="19" font-weight="bold">
+      <text x="30" y="34">Forward: follow the control state until its first hit</text>
+      <text x="30" y="158">Backward: weight each draw by its chance of finishing on time</text>
+    </g>
+    <g fill="#dceafb">
+      <rect x="30" y="51" width="154" height="57" rx="10"/>
+      <rect x="252" y="51" width="154" height="57" rx="10"/>
+      <rect x="474" y="51" width="154" height="57" rx="10"/>
+      <rect x="696" y="51" width="154" height="57" rx="10" fill="#bee8d7"/>
+    </g>
+    <path d="M184 80h54M406 80h54M628 80h54" stroke="#346596" stroke-width="3"/>
+    <path d="M238 73l13 7-13 7zM460 73l13 7-13 7zM682 73l13 7-13 7z" fill="#346596"/>
+    <g text-anchor="middle" font-size="20">
+      <text x="107" y="87">z = 0</text><text x="329" y="87">z = −1</text>
+      <text x="551" y="87">z = 0</text><text x="773" y="87">z = 1: stop</text>
+      <g font-size="17" fill="#346596">
+        <text x="218" y="69">−1</text><text x="440" y="69">+1</text><text x="662" y="69">+1</text>
+      </g>
+      <g fill="#d6f1e8">
+        <rect x="30" y="176" width="154" height="56" rx="10"/>
+        <rect x="252" y="176" width="154" height="56" rx="10"/>
+        <rect x="474" y="176" width="154" height="56" rx="10"/>
+        <rect x="696" y="176" width="154" height="56" rx="10"/>
+      </g>
+      <path d="M252 204h-54M474 204h-54M696 204h-54" stroke="#187557" stroke-width="3"/>
+      <path d="M198 197l-13 7 13 7zM420 197l-13 7 13 7zM642 197l-13 7 13 7z" fill="#187557"/>
+      <text x="107" y="211">(1 − p)p²</text><text x="329" y="211">p²</text>
+      <text x="551" y="211">p</text><text x="773" y="211">1</text>
+      <g font-size="17">
+        <text x="107" y="258">3 steps left</text><text x="329" y="258">2 steps left</text>
+        <text x="551" y="258">1 step left</text><text x="773" y="258">0 steps left</text>
+      </g>
+    </g>
+  </g>
+</svg>

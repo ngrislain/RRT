@@ -1,861 +1,708 @@
 ---
 title: "Reinforced Random Transition"
-subtitle: "Byte-state computation, learning, and convergence"
+subtitle: "An online generative model of bytes with exact REINFORCE updates"
 lang: en
 numbersections: true
 abstract: |
-  Reinforced Random Transition (RRT) processes a byte stream with a persistent
-  state of bytes. Each input triggers a sequence of sampled matrix updates
-  modulo 256. A stopping test determines when the machine emits a byte.
-  The trainer changes the Bernoulli probabilities that generate the machine's
-  coefficients, using REINFORCE to assign credit without differentiating
-  through byte arithmetic or stopping. This report describes the model and
-  its implementation, derives the block gradient, distinguishes estimation
-  error from optimizer convergence, and reports results on synthetic byte
-  streams and text.
+  Read a byte with a random matrix, iterate a shared transition law for
+  a bounded number of steps, average the predicted byte distributions,
+  and carry the final state to the next read. We choose matrices that
+  route probability mass between finitely many states. This makes the
+  probability of the observed byte and the expectation in REINFORCE
+  computable by products of matrix means. The resulting training rule
+  needs no sampled trajectories. We derive the per-byte update, extend
+  credit over a bounded stream segment, and give a numerical example,
+  a sparse design and tests for an implementation.
 ---
 
-# The approach
+# What should a byte predictor learn?
 
-RRT learns a distribution over discrete recurrent computations. Its state,
-input, feedback, and output are bytes; its trainable parameters are real
-logits. A computation sampled from those logits decides what state to
-keep and when to emit. The same probabilities are reused across input
-positions.
+Suppose the next byte is equally likely to be `00` or `FF` in hexadecimal.
+Every individual bit is fair. An independent-bit predictor that gets all
+eight marginal probabilities right assigns each possible byte probability
+$1/256$. It spends **eight bits per byte**. A predictor that knows the two
+possible bytes spends **one**. Both have four expected wrong bits for any
+fixed guess. Hamming distance alone cannot distinguish them.
 
-The implemented task is **next-byte prediction**. After reading $x_t$,
-the machine predicts $x_{t+1}$. The observed $x_{t+1}$ scores the forecast
-and becomes the next input. This is *teacher forcing*. The reward can also
-feed into the next state update. The byte state can thus respond to each
-observation, while the sampling probabilities change through optimizer
-updates. The [training guide](training.md) explains how to run online
-training.
+This motivates three decisions:
 
-# The byte-state machine
+1. Predict a distribution on all 256 bytes and minimize the negative log
+   probability of the byte actually observed.
+2. Keep the random matrix computation, but choose a family for which the
+   probability of a complete byte is a linear readout of a mean state.
+3. Predict before seeing the target. When it arrives, compute the exact
+   score-function update for the objective being optimized, then use the
+   observed byte as the next input.
 
-## Coefficients and recurrence
+**Status.** This report specifies a proposed model. The existing
+[`rrt online` trainer](training.md) samples byte coefficients modulo 256,
+uses a shared deadline and scores matching bits. Its derivations,
+convergence assumptions and experiments remain in the
+[byte-state report](byte-state-report.md). Those measurements do not
+establish likelihood or compression results for this proposal.
 
-Let $\mathcal R=\mathbb Z/256\mathbb Z$ and let $N$ be the number of
-state bytes. All state and coefficient arithmetic is in $\mathcal R$:
-256 equals zero, and a nonzero coefficient need not be invertible.
-The update uses only addition and multiplication.
+## A stream defines the timing
 
-Start with a column $S_0\in\mathcal R^N$. At step $t\geq1$, the bytes
-$x_t$ and $f_t$ are the current input and the feedback already available;
-$f_t=0$ when no feedback is supplied. The machine draws input and
-feedback columns $b_t,c_t\in\mathcal R^{N\times1}$ and stopping and
-output rows $u_t,v_t\in\mathcal R^{1\times N}$. These four objects stay
-fixed through the step. Each inner update draws a new matrix
-$A_{t,k}\in\mathcal R^{N\times N}$. With stop byte $\tau$, the rule is
+Let $b_0,\ldots,b_N$ be a stream in $\mathcal B=\{0,\ldots,255\}$.
+We condition on the first byte. At position $t$ the model has read
+$b_0,\ldots,b_t$ and must announce $p_t(a)$ for every $a\in\mathcal B$.
+Only then may it observe $y_t=b_{t+1}$. For a frozen model the joint law is
+
+$$
+\Pr_\theta(b_1,\ldots,b_N\mid b_0)
+=\prod_{t=0}^{N-1}p_\theta(b_{t+1}\mid b_0,\ldots,b_t).
+$$
+
+Each factor sums to one, so summing out the last byte and working
+backward proves normalization. To generate from scratch one can assign
+$b_0$ a uniform prior, adding eight bits to the total cost.
+
+Define the loss in nats and its average in bits per byte (BPB):
+
+$$
+\ell_t=-\log p_t(y_t),\qquad
+\mathrm{BPB}_N=\frac{\sum_{t=0}^{N-1}\ell_t}{N\log 2}.
+$$
+
+Natural logs are used for differentiation. Eight BPB is the uniform
+baseline. With online updates, score the **saved pre-update probability**.
+The product still defines a sequential distribution if the update rule
+uses only the prefix. Its cost measures the adaptive predictor, distinct
+from the likelihood of one final frozen parameter vector.
+
+![The first forecast is formed after reading A. The arriving B scores that forecast before B becomes the next input.](figures/generative-stream.svg)
+
+# A matrix family closed under expectation
+
+## A random transition moves one token
+
+Take $n$ internal states. A sampled state $X$ is a basis column $e_i$.
+A sampled routing matrix $R$ sends each column to a single destination:
+
+$$
+R e_i=e_{J_i},\qquad
+\Pr(J_i=j)=P_{ji},\qquad P_{ji}\geq0,\quad\sum_j P_{ji}=1.
+$$
+
+Several columns may choose the same destination. This permits forgetting
+and overwriting state. The mean matrix $\mathbb E[R]=P$ is column
+stochastic. For a categorical logit vector $\theta_{\cdot i}$ on an
+allowed destination set $\mathcal D_i$,
+
+$$
+P_{ji}=\frac{\exp\theta_{ji}}
+{\sum_{h\in\mathcal D_i}\exp\theta_{hi}}\quad(j\in\mathcal D_i),
+\qquad P_{ji}=0\quad(j\notin\mathcal D_i).
+$$
+
+Every column must have at least one allowed destination. A deterministic
+column has one. Two choices need just one Bernoulli logit. Compute the
+softmax after subtracting the column maximum for numerical stability.
+
+If $X$ has distribution $m$, its mean is exactly $m$. For a fresh $R$
+independent of $X$,
+
+$$
+\Pr(RX=e_j)=\sum_i P_{ji}m_i,\qquad
+\mathbb E[RX]=P m.
+$$
+
+This is the law of total probability written as a matrix product.
+The vector of means contains the complete distribution of this one
+token. Means of arbitrary integer coordinates do not usually have that
+property. This choice trades the very large implicit state space of
+[triangular machines](research/input-matrix-powers.md) for an explicit
+state space we can sum over.
+
+![A routing column chooses one destination on a sampled path. The mean column splits mass across both destinations and preserves the total.](figures/generative-routing.svg)
+
+## The read, computation and emission matrices
+
+Use column vectors throughout. The superscript $\top$ is transpose;
+$T$ is an integer budget. The parameters specify:
+
+- An initial distribution $m_0$ on $n$ states, fixed or learned.
+- A read matrix $B_b=\mathbb E[M_b]$ of size $n\times n$ for each
+  observed byte $b$.
+- A shared computation matrix $F=\mathbb E[A]$ of size $n\times n$.
+- An emission matrix $E$ of size $256\times n$. Column $i$ is the
+  distribution of the emitted byte in state $i$.
+
+All four objects are nonnegative and each column sums to one.
+The read and compute matrices describe fresh random routings. $E$ can
+equivalently be regarded as the mean of a rectangular random routing.
+All distributions are fixed during a forecast. Draws at distinct uses
+are independent conditional on the input prefix and parameters. Reusing
+logits is essential for learning a shared rule; reusing a sampled matrix
+is a different model.
+
+At the start of byte $t$, $m_t$ summarizes the preceding bytes. For a
+fixed budget $T$ compute
 
 $$
 \begin{aligned}
-W_{t,0} &= S_{t-1}+b_t x_t+c_t f_t,\\
-W_{t,k+1} &= A_{t,k+1}W_{t,k},\\
-n_t &= \min\{k\geq 0 : u_tW_{t,k}=\tau\},\\
-S_t &= W_{t,n_t}, \qquad y_t=v_tS_t .
+u_0 &= B_{b_t}m_t,\\
+u_k &= F u_{k-1} \qquad (1\leq k\leq T),\\
+\bar u &= \frac1{T+1}\sum_{k=0}^{T}u_k,\qquad
+m_{t+1}=u_T,\\
+q_t &= E\bar u,\qquad
+p_t=(1-\varepsilon)q_t+\frac{\varepsilon}{256}\mathbf 1 .
 \end{aligned}
 $$
 
-The test starts at $k=0$, so a step can emit without a matrix update.
-If no test ever passes, the abstract machine does not halt on that
-step. The trainer imposes a cap $K_t$ and checks through $k=K_t$,
-including after the last allowed update.
+Here $0<\varepsilon<1$ is a fixed uniform mixture weight. In particular
+$p_t(y)\geq\varepsilon/256$, even when the graph cannot reach an emitter
+of $y$. The worst loss is $\log(256/\varepsilon)$ nats. A structurally
+unreachable target still supplies no gradient through $q_t$; include a
+trainable full-support emission or backoff path.
 
-Write $W_{t,k}=P_{t,k}W_{t,0}$ with $P_{t,0}=I$ and
-$P_{t,k}=A_{t,k}\cdots A_{t,1}$ for $k\geq1$. The first matrix acts
-first and goes on the right. The implementation applies one matrix at
-a time without forming the product. The stopping row inspects the
-state; the output row may read a different part of it. A fixed stop
-byte therefore does not force a constant output.
+![Read once, multiply T times, average all T plus one states for emission and carry the final state only.](figures/generative-mean-pass.svg)
 
-![One input step: inject the input and available feedback, then test the state before and after every matrix update. The reward term in the diagram is the feedback byte available at the start of the step.](figures/input-step.svg)
-
-## From a logit to a sampled matrix
-
-Each coefficient byte is constructed from eight sampled bits. For a bit
-position with logit $\theta_j$, the trainer draws
-$X_j\sim\operatorname{Bernoulli}(p_j)$, where $p_j=\sigma(\theta_j)$
-and $\sigma$ is the logistic sigmoid. The byte is
-$\sum_{\ell=0}^7 2^\ell X_{j(\ell)}$. The trained policy uses fresh
-independent draws for each bit needed, conditional on the draw history
-and fixed logits. It ties the same bit position across lanes, byte
-steps, and inner updates. The five $N$-byte objects $S_0,b,c,u,v$ and
-the $N^2$ entries of $A$ require $8(N^2+5N)$ distinct logits in total.
-
-For example, pin bits 0, 2, 3, and 5 to one and bits 1, 4, and 6 to
-zero. If bit 7 is drawn with probability $p$, the coefficient is 45
-with probability $1-p$ and 173 with probability $p$. With all bits
-learnable, the probability of byte $a$ with binary digits $a_\ell$ is
+Define $S_T(F)=(I+F+\cdots+F^T)/(T+1)$. The entire next-byte law is
 
 $$
-\Pr(w=a)=\prod_{\ell=0}^7
-    p_{j(\ell)}^{\,a_\ell}(1-p_{j(\ell)})^{1-a_\ell}.
+\boxed{p_t=(1-\varepsilon)E S_T(F) B_{b_t}m_t
++\varepsilon\mathbf1/256.}
 $$
 
-At width 2 there are 112 logits, 32 of them for the $2\times2$ matrix.
-If a lane boots and takes two matrix updates on its first byte, it
-draws 16 bits for $S_0$, 64 for $b,c,u,v$, and 64 for the two
-matrices. Those 144 draws include two independent uses of each of the
-32 matrix logits. Independent coefficient bits can still produce
-dependent state coordinates, because updates share a preceding vector
-and are selected by a common stopping test.
+The sum includes the prediction immediately after reading. $T=0$
+removes the compute phase. Accumulate the states as they are produced;
+there is no matrix inversion or need to form a power. Applying $E$ once
+to $\bar u$ is equivalent to averaging $T+1$ output distributions.
 
-## Worked example: a three-byte accumulator
+## Exactly which generative process does this describe?
 
-Use registers $(d,z,h)$ for a countdown, running sum, and the constant
-one. Initialize $S_0=(0,0,1)^{\mathsf T}$. Pin both injection columns
-to $(1,0,0)^{\mathsf T}$, set $u=(1,0,0)$, $v=(0,1,0)$, and use stop
-byte zero. Pin every inner matrix to
+The recurrent state used by the predictor is the **probability vector**
+$m_t$. A useful sampling interpretation for one forecast is:
 
-$$
-A=\begin{pmatrix}
-1 & 0 & -1\\
-0 & 1 & 1\\
-0 & 0 & 1
-\end{pmatrix}.
-$$
+1. With probability $\varepsilon$, emit a uniform byte. Otherwise draw
+   an initial token from $m_t$, read with $M_{b_t}$ and choose an
+   independent $K$ uniformly from $0,\ldots,T$.
+2. Run $K$ random transitions and emit from the resulting column of $E$.
+3. In either case, carry the deterministic vector $F^T B_{b_t}m_t$.
+   For generation, feed the emitted byte back through the next read.
 
-The coefficient $-1$ is byte 255. Each completed step leaves $d=0$.
-After injection, $W_{t,0}=(x_t+f_t,z_{t-1},1)^{\mathsf T}$. A
-multiplication subtracts one from $d$ and adds one to $z$, giving
-$(x_t+f_t-k,z_{t-1}+k,1)^{\mathsf T}$ after $k$ updates, modulo 256.
-The number of updates is the least nonnegative representative of
-$x_t+f_t$; the emitted byte is the old sum plus that contribution.
+Marginalizing step 1 and step 2 gives exactly $p_t$. In practice, generate
+by drawing directly from $p_t$. A sampled token is an auxiliary variable
+for the current prediction. If a particular hidden token were retained
+across bytes and observed through its outputs, those observations would
+change its posterior distribution. The carry above would then require
+filtering. Specifying the vector as the recurrent state avoids that
+ambiguity.
 
-- With $x_1=3$ and $f_1=2$, injection gives $(5,0,1)^{\mathsf T}$.
-  After five updates the state is $(0,5,1)^{\mathsf T}$ and the
-  machine emits 5. With a cap of three this step would time out.
-- After that successful step, $x_2=254$ and $f_2=2$ add zero to
-  the countdown because $254+2=0$ in $\mathcal R$. The machine
-  emits 5 again with no updates.
-
-![Numerical trace of the accumulator. The first byte takes five updates. The second wraps the injected countdown to zero and emits immediately.](figures/countdown-accumulator.svg)
-
-## Worked example: a random stopping time
-
-At width 1, start a step at $W_{t,0}=1$ and take $u=1$ and $\tau=0$.
-Let each scalar matrix draw be one with probability $p$ and zero
-otherwise. A one leaves the state at 1; the first zero makes the
-test pass. For $0<p<1$,
+The loss is the **log of a mixture**. For branch probabilities
+$p_k(y)=(1-\varepsilon)e_y^\top E u_k+\varepsilon/256$, convexity gives
 
 $$
-\Pr(n_t=k)=p^{k-1}(1-p)\quad(k\geq1),\qquad
-\Pr(n_t>K_t)=p^{K_t}.
+-\log\left(\frac1{T+1}\sum_k p_k(y)\right)
+\leq \frac1{T+1}\sum_k -\log p_k(y).
 $$
 
-Even this single-byte machine can take arbitrarily many updates.
-With $p=1/2$ and $K_t=4$, the timeout probability is $1/16$.
-At $p=1$ it never halts. A repeat of the state does not by itself
-imply a loop, because a later matrix draw can differ.
+The right side rewards every iteration for predicting the target on its
+own. The left scores the actual predictive distribution. This distinction
+is absent for the affine [Hamming objective](research/next-byte-output-gradients.md).
 
-## Conditional behavior from stopping
+# Deriving the generative REINFORCE update
 
-For a fixed sequence of matrices and a fixed iteration count, the map
-from injected to final state is linear over $\mathcal R$. A first-hit
-test chooses between such maps based on the state. For a deterministic
-NAND, store $(a,b,k,h,g)$, with input bits $a,b$, constant $k=1$, and
-scratch and output registers $h=g=0$. The test is $a+b-2k+h=0$ and
-the readout selects $g$. If both bits are one, the initial test passes
-and the machine emits zero. Otherwise, one matrix update maps the
-registers to $(a,b,k,2k-a-b,k)$. The next test passes and it emits one.
+## The score of a local decision
 
-![A deterministic NAND uses the stopping test to choose whether to leave the output register at zero or write one.](figures/nand-from-stop.svg)
-
-The [architecture derivations](architecture.md#expressivity) extend
-this to scheduled NAND circuits and also show how to realize a
-finite-state byte transducer. Encode an abstract state $q$ as a one-hot
-column $e_q$. Select the transition matrix by input $x$ and put
-$e_{\delta(q,x)}$ in column $q$, so multiplying chooses the
-prescribed next state. A row with entries equal to the transducer's
-outputs writes the corresponding byte. A two-byte clock ensures that
-exactly one update runs. These examples use exactly pinned bits and,
-where specified, input- or step-selected coefficients. They do not
-show that shared-logit training can discover the programs. At fixed
-$N$, there are only $256^N$ byte-state vectors. With finite extra
-control, the model at byte boundaries is a [finite-state transducer][mealy]
-with stochastic transitions and possible failure to emit.
-
-## Initialization and cost
-
-The trainer starts near a deterministic template: a template bit $X^*$
-gives probability $p=\epsilon+(1-2\epsilon)X^*$. With stop byte zero,
-the template injects the input into a clock register; one ideal
-matrix update copies it to the readout and clears the clock. This
-gives the previous-byte prediction on nonzero input. A zero input can
-stop immediately. Finite logits allow sampling alternatives to this
-template.
-
-A live lane takes $O(N+kN^2)$ work when it performs $k$ dense updates,
-counting draws and arithmetic at fixed byte size. The joint score
-accumulators use $O(N^2)$ space. The
-[rollout scheduler](../src/rrt/_buffered.py) tiles matrix rows to
-bound sampling scratch space. All tiles read the pre-update state;
-the stop test uses the assembled result. The CLI runs compiled PyTorch
-on CUDA or MPS, selected automatically.
-
-# Next-byte training
-
-## Parallel lanes, timeouts, and reboots
-
-Run $B\geq1$ copies of the machine in parallel. Lane
-$i\in\{1,\ldots,B\}$ has its own state and draws. All lanes see the
-same byte stream and share the logits. Before the first forecast, all
-lanes boot. Before each later forecast, each lane independently
-reboots with prescribed probability $\rho_t$. A reboot draws a fresh
-$S_0$ and clears its feedback, while preserving the
-shared logits and the lane's moving reward baseline.
-
-A successful lane emits and carries the stopped state. If a lane needs
-more work at the shared deadline, it discards its state, incurs one
-timeout penalty, and idles until a reboot in a later block.
-
-## Reward and feedback
-
-Score a forecast against the next observed byte. The reward $r_{i,t}$
-is a real number used for training, distinct from the feedback byte.
-The Hamming distance $d_H(y,x)=\operatorname{popcount}(y\oplus x)$
-counts the bits on which the forecast and target disagree:
+For a Bernoulli choice $G$ with $p=\sigma(\gamma)$,
 
 $$
-r_{i,t}=
-\begin{cases}
-8-d_H(y_{i,t},x_{t+1}) & \text{if the lane emits},\\
--\lambda & \text{if it times out on this tick},\\
-0 & \text{if it is already idle},
-\end{cases}
+\log\Pr(G)=G\gamma-\log(1+\exp\gamma),\qquad
+\partial_\gamma\log\Pr(G)=G-p.
 $$
 
-Here $\lambda>0$ is the timeout penalty. Forecasting `0x40` against
-`0x42` differs by one bit and earns reward 7. The next input is `0x42`;
-if Hamming feedback is enabled and the lane does not reboot, its next
-feedback byte is `0x07`. With feedback disabled, the feedback byte is
-zero. Another task can use a different scalar reward and encode it as
-feedback before the following forecast.
-
-The ensemble predicts by bitwise majority among emitting lanes,
-breaking ties in favor of zero. It abstains if no lane emits. The
-trainer optimizes individual lane rewards; the ensemble's Hamming
-loss is a separate evaluation metric.
-
-![A forecast of 0x40 is scored against 0x42, and the observed 0x42 becomes the next training input.](figures/next-byte.svg)
-
-## Buffered online rollouts
-
-In the [buffered online trainer](training.md#buffered-online-training),
-the next $H$ targets are already available. Each lane keeps its own
-byte cursor. In a parallel round, a live lane checks $u_tW_{t,k}$
-and applies at most one new matrix if the test fails. On successful
-emission it scores against the target at its cursor, saves the stopped
-state, and is ready for the next observed byte. The other lanes may
-still be processing an earlier byte. Teacher forcing and per-byte
-reboot probabilities still apply at the lane's cursor.
-
-![Buffered rollout: the first finish starts the 32-round grace period, a second lane finishes on the last allowed round, and a third is penalized.](figures/buffered-rounds.svg)
-
-The hard limit on matrix rounds for a block is
-$T_{\max}=\sum_t K_t$. If the first participating lane finishes
-at round $T_{\mathrm{first}}$, the deadline becomes
+For a categorical choice $J$ in column $i$, differentiate the log
+softmax to obtain
 
 $$
-T_{\mathrm{deadline}}=\min(T_{\max},T_{\mathrm{first}}+32).
+\partial_{\theta_{ji}}\log P_{Ji}=\mathbf1_{\{J=j\}}-P_{ji}.
 $$
 
-The round count increases only if at least one lane applies a matrix.
-Initial stopping tests
-that pass need no round. A lane that cannot finish within the deadline
-is penalized once at its first missing target and loses its state.
-There is no reward beyond the observed window. The compiled kernels
-operate on all lanes in a round, masking matrix scores and readouts
-that do not contribute.
+Both scores have conditional mean zero before the draw. If only the
+visited column is sampled, all unvisited columns have zero score. If an
+entire matrix is sampled, the unused independent columns integrate out.
 
-The shared deadline couples the rewards. For fixed incoming states,
-observed bytes, and reboot flags, let $\omega$ be the **joint** draw
-history and $F(\omega)=\sum_{i,t}w_{i,t}r_{i,t}$ its total discounted
-reward. The buffered update uses
+## Which reward yields the likelihood gradient?
+
+For now fix the incoming distribution $m_t$ and target $y$. Let $\omega$
+be the random read, depth, transitions and emission of the **model
+branch** without uniform smoothing. Its discrete law is $\pi_\theta$.
+Let $R_y(\omega)=\mathbf1_{\{\text{emitted byte}=y\}}$. Then
 
 $$
-\widehat g_{\mathrm{buffered}}
-  =\frac{F(\omega)-b_{\mathrm{blk}}}{BH}
-       \nabla_\theta\log P_\theta(\omega),
+q_t(y)=\sum_\omega\pi_\theta(\omega)R_y(\omega),\qquad
+p_t(y)=(1-\varepsilon)q_t(y)+\varepsilon/256.
 $$
 
-where $b_{\mathrm{blk}}$ is formed from moving reward averages known
-before any draws in the block. The log-probability gradient sums the
-scores of all bits actually used by all lanes. This credits a fast
-lane for its effect on the other lanes' time budgets.
-
-# Deriving the online gradient
-
-## Setup: bytes, lanes, and optimizer blocks
-
-For this derivation, index a block's ticks from $t=0$ to $H-1$,
-using $H\geq1$ scored targets and $H+1$ observed bytes
-$x_0,\ldots,x_H$. Write $M_{i,t}=1$ when lane $i$ boots at tick $t$
-and zero otherwise. Later stream ticks use independent reboot coins
-with $\Pr(M_{i,t}=1)=\rho_t$.
-
-**Freeze the logit vector $\theta$ for the block.** Fix the byte window,
-incoming lane states (including alive flags, feedback bytes, and reward
-baselines), and reboot flags. Call this information $\mathcal C$. The
-cap and reboot schedules are externally prescribed. Conditioning on
-$\mathcal C$ treats incoming states as constants even if earlier blocks
-produced them. New coefficient bits are conditionally sampled from the
-same shared logits. Whether a particular draw is used can depend on
-earlier draws in any lane.
-
-Let $\ell_{i,t}$ be the start of lane $i$'s current credit segment: the
-most recent boot in this block through tick $t$, or $0$ if there has been
-none. A boot discards the lane's old state; it can still be affected
-by other lanes through the shared deadline.
-For a discount $0\leq\gamma\leq1$, assign weight one at the segment start
-and multiply by $\gamma$ through each following tick. Thus the reward's
-weight is $w_{i,t}=\gamma^{t-\ell_{i,t}}$, with $0^0=1$. For example, at
-$\gamma=1/2$, a segment starting at tick 2 has weights $1,1/2,1/4$ at
-ticks 2, 3, and 4.
-
-![Two lanes in a five-tick block. A boot at tick 2 in the first lane and tick 3 in the second starts a new credit segment and resets its discount age.](figures/credit-segments.svg)
-
-## From a sampled bit to REINFORCE
-
-### The score of a single draw
-
-Let $j$ identify a bit position in one of $S_0,A,b,c,u,v$.
-If $X\in\{0,1\}$ is the result of a draw from $\theta_j$, it has
-probability $p_j$ of being one. The sigmoid maps the logit to that
-probability:
+At finite $T$ the sum is finite. Use
+$\nabla\pi_\theta=\pi_\theta\nabla\log\pi_\theta$ on the fixed positive
+support, followed by the derivative of the logarithm:
 
 $$
-p_j=\sigma(\theta_j)=\frac{e^{\theta_j}}{1+e^{\theta_j}},
-\qquad 1-p_j=\frac{1}{1+e^{\theta_j}}.
+\nabla q_t(y)
+=\mathbb E_\pi[R_y(\omega)\nabla\log\pi_\theta(\omega)].
 $$
 
-For a realized bit $x\in\{0,1\}$, $p_j^x(1-p_j)^{1-x}$ selects $p_j$
-if $x=1$ and $1-p_j$ if $x=0$. Substitute the two fractions, take the
-logarithm, then differentiate with $x$ held fixed:
+$$
+\boxed{\displaystyle
+\nabla\ell_t
+=-\frac{1-\varepsilon}{p_t(y)}
+\mathbb E_\pi\!\left[R_y(\omega)
+\sum_j\nabla\log\pi_\theta(a_j\mid h_j)\right].}
+$$
+
+Here $h_j$ is the history before choice $a_j$. The sum includes all
+parameterized choices on the trajectory. This is the
+[REINFORCE identity](https://doi.org/10.1007/BF00992696) for the hit
+probability, multiplied by the log-loss derivative. The denominator is
+the exact probability announced before observing $y$. Replacing it by
+a sample frequency produces a ratio estimator that can be biased or
+undefined. Using the same scalar $-\log p_t(y)$ as a reward on every
+sample would multiply a mean-zero score by a constant.
+
+Equivalently, when $q_t(y)>0$ the **ascent** direction is
+
+$$
+\nabla\log p_t(y)=
+\frac{(1-\varepsilon)q_t(y)}{p_t(y)}
+\mathbb E_\pi[\nabla\log\pi_\theta(\omega)\mid R_y=1].
+$$
+
+The prefactor is the posterior probability that the model branch
+explained the byte. The remaining expectation credits decisions on
+successful paths. We can compute it without rejecting unsuccessful
+samples.
+
+## Products of expectations, including the score
+
+Let $\eta$ be a scalar computation parameter and $s_j$ the score of
+the $j$th routing draw with respect to $\eta$. It is convenient here
+to sample the whole routing matrix. Define
+
+$$
+D_\eta=\mathbb E[A_j s_j]=\partial_\eta F.
+$$
+
+The matrix and **its own** score must be averaged together. Multiplying
+$\mathbb E[A_j]$ by $\mathbb E[s_j]$ would give zero. All other draws
+factor by independence. Conditional on $K=k$, for $1\leq j\leq k$,
+
+$$
+\boxed{\mathbb E[R_y s_j\mid K=k]
+=e_y^\top E F^{k-j}D_\eta F^{j-1} B_{b_t}m_t.}
+$$
+
+To see this, first average the emitted indicator given the final token,
+giving row $e_y^\top E$. Average later matrices from left to right,
+then the scored pair, then earlier matrices and the initial token.
+For a single column logit $\eta=\theta_{ri}$ of $F$ the local matrix is
+
+$$
+D_\eta=F_{ri}(e_r-F_{\cdot i})e_i^\top.
+$$
+
+Only column $i$ changes; its derivative sums to zero. This follows by
+multiplying the categorical score by the destination basis vector and
+averaging. Summing the position of the scored draw and averaging depths
+gives the full local computation contribution:
+
+$$
+\partial_\eta\ell_t=
+-\frac{1-\varepsilon}{(T+1)p_t(y)}
+\sum_{k=1}^T\sum_{j=1}^k
+e_y^\top E F^{k-j}D_\eta F^{j-1}u_0.
+$$
+
+For a read parameter insert $\partial_\eta B_{b_t}$ in place of $B_{b_t}$.
+For an emission parameter replace $E$ by $\partial_\eta E$. Sum all
+occurrences of a shared parameter. The next section evaluates these
+expressions in one reverse sweep, avoiding the double loop.
+
+![The earlier factors supply the state before a draw, the draw and score stay together, and a backward vector measures the effect of the chosen destination.](figures/generative-credit.svg)
+
+# One forward pass and one backward pass
+
+## Reverse the mean recurrence
+
+Write $B=B_{b_t}$ and let $d$ be the derivative of later losses with
+respect to the carried state $m_{t+1}$. Set $d=0$ for a single target.
+We use gradients of the **loss** and subtract them in the update. Define
+
+$$
+g=-\frac{1-\varepsilon}{p_t(y)}e_y,\qquad
+c=\frac{E^\top g}{T+1}.
+$$
+
+The output differential is $dq_t=(dE)\bar u+E\,d\bar u$, so the
+emission matrix gradient is $g\bar u^\top$ and each $u_k$ receives
+the same direct gradient $c$. For a transition,
+
+$$
+du_k=(dF)u_{k-1}+F\,du_{k-1}.
+$$
+
+Multiplying by the downstream derivative $\lambda_k^\top$ gives an
+outer product for $F$ and a transpose multiplication for the preceding
+state. Thus
 
 $$
 \begin{aligned}
-\Pr_\theta(X=x)
-  &=p_j^x(1-p_j)^{1-x}=\frac{e^{x\theta_j}}{1+e^{\theta_j}},\\
-\log\Pr_\theta(X=x)
-  &=x\theta_j-\log(1+e^{\theta_j}),\\
-\frac{\partial}{\partial\theta_j}\log\Pr_\theta(X=x)
-  &=x-\frac{e^{\theta_j}}{1+e^{\theta_j}}=x-p_j.
+\lambda_T &= c+d,\\
+\lambda_{k-1} &= c+F^\top\lambda_k
+                      \qquad(k=T,\ldots,1),\\
+G_F &=\sum_{k=1}^T\lambda_k u_{k-1}^\top,\qquad
+G_B=\lambda_0 m_t^\top,\\
+G_E &=g\bar u^\top,\qquad
+\nabla_{m_t}\mathcal L &= B^\top\lambda_0 .
 \end{aligned}
 $$
 
-This derivative is the draw's **score**. It enters coordinate $j$ of the
-gradient vector, where $\nabla_\theta$ denotes the vector of all logit
-derivatives. For $p_j=1/4$, a one gives score $3/4$ and a zero gives
-score $-1/4$. The mean is
-$p_j(1-p_j)+(1-p_j)(-p_j)=0$. The same calculation applies conditional
-on everything observed before the draw. Throughout, $\Pr_\theta$
-and $\mathbb E_\theta$ mean probability and expectation under logits
-$\theta$; a bar followed by $\mathcal C$ holds the block setup fixed.
+Here $G_P$ denotes this byte's contribution to the derivative with
+respect to the entries of $P$. For $d=0$, expanding the recurrence gives
+$\lambda_j=\sum_{k=j}^T(F^\top)^{k-j}c$. Substituting into $G_F$ and
+contracting with $D_\eta$ recovers the double sum exactly. Reverse
+differentiation of the means and integration of the REINFORCE estimator
+are two evaluations of the same gradient.
 
-### Differentiating an expected reward
+## Turn matrix derivatives into valid probability updates
 
-Let $\omega$ be a possible draw history, $P_\theta(\omega)$ its
-probability, and $F(\omega)$ the reward computed once that history is
-fixed. The logits affect the probability of the history; the byte
-arithmetic inside $F$ is deterministic given the draws and the fixed
-data. For a finite set of histories, use the definition of expectation
-and then the chain rule $\nabla_\theta\log P_\theta
-=\nabla_\theta P_\theta/P_\theta$:
+For each column of each learned matrix, apply the softmax derivative:
 
 $$
-\begin{aligned}
-\nabla_\theta\mathbb E_\theta[F]
- &=\nabla_\theta\sum_\omega P_\theta(\omega)F(\omega)\\
- &=\sum_\omega F(\omega)\nabla_\theta P_\theta(\omega)\\
- &=\sum_\omega P_\theta(\omega)F(\omega)
-                 \nabla_\theta\log P_\theta(\omega)\\
- &=\mathbb E_\theta[F(\omega)\nabla_\theta\log P_\theta(\omega)].
-\end{aligned}
+\boxed{
+\frac{\partial\ell}{\partial\theta_{ji}}
+=P_{ji}\left(G_{P,ji}-\sum_h P_{hi}G_{P,hi}\right).}
 $$
 
-This is the likelihood-ratio identity used by [REINFORCE][williams]
-and, more generally, by score estimators for
-[stochastic computation graphs][scg]. It converts a derivative into an
-average of sampled rewards times scores. As a check, take one bit with
-probability $p$ and reward $F=X$.
-The exact mean reward is $p$, whose logit derivative is $p(1-p)$ by
-differentiating the sigmoid. The estimator $X(X-p)$ is $1-p$ with
-probability $p$ and zero otherwise, so its mean is also $p(1-p)$.
-
-### The score of the joint history
-
-Let $z_{i,t}$ sum the scores of actual draws at target $t$ in lane $i$.
-Boots include the $S_0$ draws; idle lanes add no scores.
-Given $\mathcal C$, the probability of a realized joint history is the
-product of the conditional probabilities of the bits it uses. Stopping,
-reboots conditioned on the flags, and the shared deadline decide which
-draws to use without adding any likelihood factors. Taking the log and
-differentiating gives $S=\nabla_\theta\log P_\theta(\omega)=\sum_{i,t} z_{i,t}$.
-The bound on rounds and targets bounds the number of bits in that sum.
-
-## Proof of unbiasedness
-
-Set $J_{\mathcal C}(\theta)=\mathbb E_\theta[F\mid\mathcal C]/(BH)$.
-The likelihood-ratio identity gives its derivative as
-$\mathbb E_\theta[FS\mid\mathcal C]/(BH)$. Each draw's score has mean
-zero given its preceding history, including the decision to use the draw.
-Because the sum is bounded, $\mathbb E_\theta[S\mid\mathcal C]=0$ even
-though the number of draws depends on the history.
-
-Let $b_i$ be lane $i$'s moving average at block entry and $o_i$ its
-starting cursor: zero if it carried state into the block, the first reboot
-position if idle, or $H$ if it never starts. Both are fixed by $\mathcal C$,
-so $b_{\mathrm{blk}}=\sum_{i,t}w_{i,t}b_i\mathbf 1_{\{t\ge o_i\}}$ is
-also fixed. Its product with $S$ has zero expectation, giving
+This subtracts the probability-weighted average destination cost.
+The derivatives in a column sum to zero. For a transition with incoming
+mass $u_i$ and downstream gradient $\lambda$, the contribution is
+$u_iP_{ji}(\lambda_j-\sum_h P_{hi}\lambda_h)$. It is zero when the
+source is unoccupied or every destination has the same future cost.
+For the emission logits the formula becomes
 
 $$
-\mathbb E_\theta[(F-b_{\mathrm{blk}})S\mid\mathcal C]/(BH)
- = \nabla_\theta J_{\mathcal C}(\theta).
+\partial_{\theta^E_{ai}}\ell_t=
+\frac{(1-\varepsilon)\bar u_i E_{yi}}{p_t(y)}
+\left(E_{ai}-\mathbf1_{\{a=y\}}\right).
 $$
 
-[`OnlineTrainer`](../src/rrt/online.py) passes the negative of the sampled
-estimate to Adam. Only after the block does it fold each target's reward
-into the lane's baseline using decay $\beta$; the resulting baseline is
-available to the next block. The
-[exhaustive two-lane test](../tests/test_training.py) checks the expected
-gradient when one lane changes another's timeout.
+Each state receives the familiar categorical loss gradient weighted by
+its share of the explanation of $y$. This is also a convenient stable
+form: the weights sum to at most one. The initial logits, if learned,
+use the same single-column rule on the gradient entering $m_0$.
 
-## Worked example: a reward that depends on two draws
+## A parameter learnable from the outputs alone
 
-Use one lane, two ticks, no reboot inside the segment, and $\gamma=1$.
-Use a width-2 state with a readout register $a$ and a clock. Boot with
-both registers at zero. Set $b=(0,1)^{\mathsf T}$ to inject the input
-into the clock, $c=0$ to ignore feedback, $u=(0,1)$ to test the clock
-against stop byte zero, and $v=(1,0)$ to read the first register.
-Only one matrix entry is random: at tick $t$ it is the bit $X_t$.
-On a nonzero input $x_t$, the clock test fails after injection. One
-matrix update then computes
+Suppose $F=(1-p)I+pC$ where $p=\sigma(\gamma)$ decides whether to
+compute or skip. Keep $C,B,E,m_t$ fixed in this partial derivative.
+Then $\partial_\gamma F=(1-p)(F-I)$ commutes with $F$. Define
+$r_k=e_y^\top E u_k$ and $\bar r=q_t(y)$. Differentiating the $k$
+identical factors gives
 
 $$
-\begin{pmatrix}1&X_t\\0&0\end{pmatrix}
-\begin{pmatrix}a\\x_t\end{pmatrix}
-=\begin{pmatrix}a+X_t x_t\\0\end{pmatrix}.
+\partial_\gamma r_k=k(1-p)(r_k-r_{k-1})\quad(k\geq1).
 $$
 
-The clock is now zero, so the lane emits the updated first register
-and keeps it for the next tick.
-
-On the byte window `1, 1, 2`, the two observed inputs are both 1. If
-the sampled bits are $X_0,X_1$, the forecasts are $X_0$ and $X_0+X_1$;
-the targets are 1 and 2. For draw pairs `00`, `01`, `10`, and `11`,
-the sum of the two matching-bit rewards is respectively 14, 13, 14,
-and 16. For instance, `01` produces forecasts 0 and 1: the first
-differs from target 1 by one bit and the second from target 2 by two
-bits, for total reward $7+6=13$. If both draws share logit $\theta$
-with $p=\sigma(\theta)$, weight each reward by its draw-pair
-probability and divide by the two targets:
+The weighted differences telescope to $(T+1)(r_T-\bar r)$. Therefore
 
 $$
-\begin{aligned}
-J &= \frac{14(1-p)^2+(13+14)p(1-p)+16p^2}{2}
-    =\frac{14-p+3p^2}{2},\\
-\frac{\partial J}{\partial\theta}
-  &=\frac{-1+6p}{2}\,p(1-p)=\tfrac14
-    \qquad\text{at }p=\tfrac12.
-\end{aligned}
+\boxed{\partial_\gamma\ell_t=
+-\frac{(1-\varepsilon)(1-p)}{p_t(y)}(r_T-\bar r).}
 $$
 
-The sampled estimator multiplies both rewards by the joint score
-$(X_0-p)+(X_1-p)$. The first reward's product with $X_1-p$ has zero
-expectation. The second reward's product with $X_0-p$ gives credit
-for the first draw's effect on the carried register.
-The [small-state experiment](../LOGBOOK.md#2026-12-16--small-state-online-next-byte-learning)
-studied this kind of delayed credit in a historical benchmark.
+If the last iteration gives more probability to the target than the
+average, gradient descent increases the compute probability. The
+probability gradient is linear in the outputs. The **log-loss** gradient
+also needs the reciprocal target probability. General transition logits
+require the hidden occupancies and downstream values above. When later
+bytes contribute credit, the gate additionally receives
+$d^\top(\partial_\gamma F^T)u_0$ through the carry.
 
-# What converges with fixed logits
+# Online operation
 
-## Bound one gradient sample
+## A precise one-target update
 
-Write $\|\cdot\|$ for Euclidean norm and $R=\max(8,\lambda)$ for a
-bound on the absolute reward. Let $K$ bound the scheduled cap per byte
-and set $D=8(5N+KN^2)$. Each lane draws vectors for at most $H$ targets
-and applies at most $HK$ matrices across the block, so it uses at most
-$HD$ bits. Each bit contributes at most one in norm, hence
-$\|S\|\le BHD$. The magnitude of each baseline stays below $R$ by
-convex averaging. Since $0\le w_{i,t}\le1$, the estimate obeys
+Use a fixed learning rate $\eta>0$ for the following specification.
+An optimizer can replace plain gradient descent without changing which
+gradient is supplied. Use two parameter versions only conceptually:
+finish every derivative with the old parameters before mutating them.
 
-$$
-\|\widehat g\| \leq \frac{2RBH}{BH}\,BHD = 2RBHD.
-$$
+```text
+m = initial distribution
+b = first observed byte, or finish if the stream is empty
+while true:
+    B, F, E = mean matrices under current logits for b
+    u[0] = B m
+    for k = 1 .. T: u[k] = F u[k-1]
+    a = sum(u[0..T]) / (T+1)
+    p = (1-epsilon) E a + epsilon / 256 in each coordinate
+    announce p
+    y = next observed byte, or finish at EOF
+    accumulate -log2(p[y]) and increment target count
+    g = -(1-epsilon) one_hot(y) / p[y]
+    c = transpose(E) g / (T+1)
+    lambda = c
+    G_F = 0
+    for k = T .. 1:
+        G_F += outer(lambda, u[k-1])
+        lambda = c + transpose(F) lambda
+    G_B = outer(lambda, m)
+    G_E = outer(g, a)
+    convert all contributions to logits and sum tied parameters
+    update logits by subtracting eta times the loss gradient
+    m = u[T]                 # computed with the old logits
+    b = y                    # teacher forcing
+```
 
-Here and below, $\sum_{i,t}$ in a block means all $B$ lanes and all
-$H$ scored ticks.
+The first distribution can be fixed, for example uniform. If learned,
+also differentiate its initialization on the first step of a fresh
+sequence. EOF leaves the last forecast unscored. With fewer than two
+observed bytes there is no training target. At a document boundary,
+either reset and start a new conditional stream or explicitly model a
+separator. Do not silently train on an unrelated document's first byte.
 
-The lanes share a deadline, so the bound does not assume independent
-lane rewards or guarantee that increasing the lane count reduces variance.
-Independent repetitions of the entire block under the same setup and
-logits do average toward its conditional gradient.
+This algorithm computes the exact derivative **conditional on the
+incoming vector**. The carry preserves information, but no derivative
+crosses an update boundary. Calling this a full-history gradient would
+overstate what was computed.
 
-## Average errors across consecutive blocks
+## Delayed credit over a block
 
-Now let $n=0,1,\ldots$ count optimizer blocks,
-$\widehat g_n$ be the gradient estimate from block $n$, and
-$\mathcal F_n$ be the history available before that block. Define
-$g_n=\mathbb E[\widehat g_n\mid\mathcal F_n]$ and the error
-$\xi_n=\widehat g_n-g_n$. By construction
-$\mathbb E[\xi_n\mid\mathcal F_n]=0$; such a sequence is called a
-*martingale difference*. If the block length and cap are uniformly
-bounded, take $C$ to be the resulting uniform bound on
-$\|\widehat g_n\|$. The norm of its conditional mean is at most $C$,
-so $\|\xi_n\|\leq2C$. The weighted differences are square summable
-in mean:
+To learn decisions that only help later bytes, freeze logits for $H$
+consecutive targets. Continue announcing and scoring one distribution
+at a time. Save the forward states, then reverse the bytes as well as
+the $T$ inner transitions. At the end set $d=0$; after each byte set
+$d\leftarrow B^\top\lambda_0$ for its predecessor. Accumulate all logit
+derivatives before applying one update.
 
-$$
-\sum_{n\geq0}\mathbb E\left\|\frac{\xi_n}{n+1}\right\|^2
- \leq 4C^2\sum_{n\geq0}\frac{1}{(n+1)^2}<\infty.
-$$
-
-The martingale convergence theorem therefore gives almost-sure
-convergence of $\sum_{n\geq0}\xi_n/(n+1)$. Kronecker's lemma converts
-these convergent weighted sums to a vanishing time average:
-
-$$
-\frac{1}{m}\sum_{n=0}^{m-1}\xi_n
-  \longrightarrow 0
-  \qquad\text{almost surely}.
-$$
-
-Here $m$ is the number of blocks averaged. Thus the estimates and their
-conditional means have the same limiting average **if the latter
-converges**. This result controls sampling error; the conditional
-gradients themselves may change from one block to the next.
-
-# When the parameter updates converge
-
-## Why the streaming update needs additional assumptions
-
-A lane state can depend on draws in a preceding block whose scores have
-been cleared. For example, take two ticks in different blocks. Tick 0
-stores a Bernoulli bit $X$ with success probability $p$ and earns zero.
-Tick 1 earns $X$ if the lane does not reboot and zero otherwise. Let
-$M$ be its independent reboot flag with probability $\rho$ of being one.
-The expected start-discounted reward across the two ticks is
+For a block starting at $s$ with $h\le H$ actual targets, this is exactly
+the gradient of
 
 $$
-\mathbb E[\gamma(1-M)X]
-   =\gamma\,\mathbb E[1-M]\,\mathbb E[X]
-   =\gamma(1-\rho)p.
+\mathcal L_{s,h}(\theta;m_s)=
+-\frac1h\sum_{t=s}^{s+h-1}\log p_\theta(b_{t+1}\mid m_s,b_s,\ldots,b_t).
 $$
 
-Differentiating with respect to the Bernoulli logit gives
-$\gamma(1-\rho)p(1-p)$. In contrast, the first block has zero
-reward, and the second block treats its incoming $X$ as fixed, so
-both conditional block gradients are zero. With $\rho=0.1$,
-$\gamma=1$ and $p=1/2$, the missing gradient is $0.225$ even with
-infinitely many lanes.
+Divide the gradient by $h$, including for a short final block. Carry
+the final vector forward and detach it. $H=1$ recovers the preceding
+algorithm. A block covering an entire sequence with a differentiated
+initial distribution gives the full fixed-parameter sequence gradient.
+For shorter blocks this is truncated credit, even when the forward
+context spans many blocks. No stationary-stream or convergence claim
+is needed for the conditional gradient identity.
 
-The conditional block objective can also change with the corpus
-position, the cap or reboot schedule, and the incoming state law.
-Even with a fixed objective, the current Adam update uses momentum and
-an adaptive scale, and its constant learning rate does not meet the
-step-size conditions below. There is no general convergence guarantee
-for Adam from unbiased gradient inputs alone; see the counterexample of
-[Reddi, Kale and Kumar][adam]. Moreover, even exact ascent can lack a
-finite stationary point (a point with zero gradient) in logit space:
-with one Bernoulli bit and reward $X$, the objective is
-$J(\theta)=\mathbb E[X]=\sigma(\theta)$. The derivative is
-$p(1-p)>0$ for every finite $\theta$.
+## Generation and scoring
 
-## A sufficient convergence theorem
+For generation freeze the learned parameters, read a seed prefix through
+the same recurrence, sample the next byte from $p_t$, and feed that byte
+back as the next input. Continue for a requested length. There is no
+intrinsic end-of-stream symbol among the 256 byte values. Sampling at
+temperature one realizes the law used for scoring; greedy decoding does
+not. A uniform mixture can generate invalid UTF-8, so treat results as
+bytes unless decoding is explicitly part of the application.
 
-**Fix the sampling objective.** For example, independently sample a
-byte window from the same distribution at every update. Boot every
-lane at the start and use the same window length and schedules.
-The fresh $S_0$ draw remains part of the policy. Because the window
-and reboot flags are sampled independently of the logits, their
-average objective is $J(\theta)=\mathbb E_{\mathcal C}
-[J_{\mathcal C}(\theta)]$. Differentiating the average and applying
-the block identity gives
+For a resumable online run, save the parameters, optimizer state, carried
+vector, pending input byte, stream offset, target count and cumulative
+loss at an update boundary. If checkpointing mid-block, also preserve
+the frozen parameters and enough forward history to finish the backward
+pass or replay the block. A sampling generator additionally needs its
+random generator state.
 
-$$
-\mathbb E[\widehat g_n\mid\mathcal F_n]
- =\mathbb E_{\mathcal C}[\nabla_\theta J_{\mathcal C}(\theta_n)]
- =\nabla J(\theta_n).
-$$
+# Worked example: credit for a switch
 
-Here $\theta_n$ is the logit vector before block $n$; the average in
-the middle is over the fresh block setup. The bounded horizon, cap and
-byte alphabet make that average finite. The uniform estimator bound
-above gives a bounded second moment. The objective's second derivative
-is the expected reward-weighted sum of a score outer product and the
-score's derivative; see the
-[Hessian derivation](research/discounted-fresh-start.md#smoothness-and-the-gradient).
-In a fixed-length window both terms are bounded uniformly, which
-gives a Lipschitz gradient.
-
-**Choose the optimizer and state the assumptions.** More generally,
-assume $J$ has a finite upper bound $J_{\max}$ and an $L$-Lipschitz
-gradient: $\|\nabla J(u)-\nabla J(v)\|\leq L\|u-v\|$ for logit vectors
-$u,v$. Assume the estimates are conditionally unbiased for $J$ and
-that $G$ bounds their conditional root mean square,
-$\mathbb E[\|\widehat g_n\|^2\mid\mathcal F_n]\le G^2$.
-Use stochastic gradient ascent with deterministic step sizes $\eta_n$:
+Use two states, $A$ and $B$, emitting bytes `41` and `42` respectively.
+Let the read of `41` route all mass to $A$. At each of two computation
+steps flip states independently with probability $p=1/4$. Thus
 
 $$
-\theta_{n+1}=\theta_n+\eta_n\widehat g_n,\qquad
-\eta_n>0,\qquad
-\sum_n\eta_n=\infty,\qquad
-\sum_n\eta_n^2<\infty.
+u_0=\binom10,\quad
+F=\begin{pmatrix}3/4&1/4\\1/4&3/4\end{pmatrix},\quad
+u_1=\binom{3/4}{1/4},\quad u_2=\binom{5/8}{3/8}.
 $$
 
-For example, take a constant scale $\eta_0>0$ and
-$\eta_n=\eta_0/(n+1)^a$ for $1/2<a\leq1$. The step sizes have a
-divergent sum because $a\leq1$, but their squares have a convergent
-sum because $2a>1$.
-
-**Derive the one-step bound.** For a displacement $d$ from current
-logits $\theta$, integrate the directional derivative along the line
-$\theta+\alpha d$ for the scalar $0\le\alpha\le1$. Lipschitz
-smoothness and Cauchy–Schwarz bound the difference from the derivative
-at $\alpha=0$:
+For the target `42`, the three unsmoothed probabilities are $0,1/4,3/8$.
+Their mean is $5/24$. The carried state is $(5/8,3/8)^\top$.
+Choose $\varepsilon=1/257$ for this example:
 
 $$
-\begin{aligned}
-J(\theta+d)-J(\theta)
- &=\int_0^1 \nabla J(\theta+\alpha d)^{\mathsf T}d\,\mathrm d\alpha\\
- &\geq \nabla J(\theta)^{\mathsf T}d
-         -\int_0^1 L\alpha\|d\|^2\,\mathrm d\alpha\\
- &=\nabla J(\theta)^{\mathsf T}d-\frac{L}{2}\|d\|^2.
-\end{aligned}
+p_t(\texttt{42})=\frac{256}{257}\frac5{24}+\frac1{257\cdot256}
+=\frac{40963}{197376}\simeq 0.207538.
 $$
 
-Substitute $d=\eta_n\widehat g_n$ and take the conditional expectation.
-The linear term becomes $\eta_n\nabla J(\theta_n)^{\mathsf T}
-\mathbb E[\widehat g_n\mid\mathcal F_n]
-=\eta_n\|\nabla J(\theta_n)\|^2$ by unbiasedness. Bound the quadratic
-term using $G^2$ to obtain
+The target costs about $2.26855$ bits. The local gate derivative in nats is
 
 $$
-\mathbb E[J(\theta_{n+1})\mid\mathcal F_n]
- \geq J(\theta_n)+\eta_n\|\nabla J(\theta_n)\|^2
-        -\frac{LG^2}{2}\eta_n^2.
+\partial_\gamma\ell_t=
+-\frac{(256/257)(3/4)(3/8-5/24)}{p_t(\texttt{42})}
+=-\frac{24576}{40963}\simeq-0.599956.
 $$
 
-**Sum the progress terms.** Set $Y_n=J_{\max}-J(\theta_n)\geq0$.
-Subtract the last inequality from $J_{\max}$:
+We can verify the expectation directly. At depth zero no path hits.
+At depth one a flip hits with probability $p$ and score $1-p$.
+At depth two exactly one flip hits; the two orders have combined
+probability $2p(1-p)$ and score $1-2p$. Averaging the successful scores
+weighted by their path probabilities gives
 
 $$
-\mathbb E[Y_{n+1}\mid\mathcal F_n]
- \leq Y_n-\eta_n\|\nabla J(\theta_n)\|^2+\frac{LG^2}{2}\eta_n^2.
+\mathbb E[R_y s]=
+\frac{p(1-p)+2p(1-p)(1-2p)}{3}
+=\frac18.
 $$
 
-The [Robbins–Siegmund almost-supermartingale theorem][rs] applies:
-the positive error terms are summable, so $Y_n$ converges and
-the nonnegative progress terms have a finite sum almost surely.
-Thus $J(\theta_n)$ converges and
-$\sum_n\eta_n\|\nabla J(\theta_n)\|^2<\infty$. If the gradient norm
-were eventually bounded below by a positive number, that sum would
-diverge because $\sum_n\eta_n=\infty$. Its limit inferior is therefore
-zero.
+This equals $(1-p)(3/8-5/24)$. Multiplying by
+$-(1-\varepsilon)/p_t(y)$ yields the same loss derivative. The negative
+sign increases the flip logit under gradient descent. A single reused
+flip draw would always return to $A$ after two steps, changing the
+probability and the gradient.
 
-**Upgrade the limit inferior to a limit.** Write the accumulated
-sampling noise as $M_n=\sum_{k=0}^{n-1}\eta_k
-(\widehat g_k-\nabla J(\theta_k))$, where $k$ indexes blocks.
-The differences of $M_n$ have conditional mean zero. Their second
-moments are summable: centering reduces the second moment, so each
-is bounded by $G^2\eta_k^2$. Thus $M_n$ converges almost surely.
-Jensen's inequality gives
-$\|\nabla J(\theta_n)\|=\|\mathbb E[\widehat g_n\mid\mathcal F_n]\|
-\le G$. Between blocks $n$ and $m>n$, add the ascent updates and
-split each estimate into its conditional mean and noise:
+# A concrete design to test
+
+## Start from a bigram and add memory deliberately
+
+With $n=256$, $B_b=e_b\mathbf1^\top$ and $F=I$, the prediction before
+smoothing is exactly column $b$ of $E$. This is a trainable bigram
+model. It is an essential control because it tests byte indexing,
+normalization and learning without any hidden temporal credit.
+
+For a first recurrent variant, keep one state per byte and allow a
+column of $B_b$ to retain the old state $i$ or write the current byte:
 
 $$
-\begin{aligned}
-\theta_m-\theta_n
- &=\sum_{k=n}^{m-1}\eta_k\nabla J(\theta_k)+M_m-M_n,\\
-\|\nabla J(\theta_m)-\nabla J(\theta_n)\|
- &\leq L\|\theta_m-\theta_n\|\\
- &\leq LG\sum_{k=n}^{m-1}\eta_k+L\|M_m-M_n\|.
-\end{aligned}
+B_b e_i=(1-\rho_{bi})e_i+\rho_{bi}e_b,\qquad
+\rho_{bi}=\sigma(\beta_{bi}).
 $$
 
-Fix a threshold $\varepsilon>0$ and suppose the gradient norm reaches
-$\varepsilon$ infinitely often. Since its limit inferior is zero,
-after any such block $n$ it eventually drops below $\varepsilon/2$;
-let $m$ be the first such block. The gradient vector has changed by
-at least $\varepsilon/2$ in norm. For sufficiently late passages,
-$L\|M_m-M_n\|\leq\varepsilon/4$ by convergence of $M_n$. When
-$LG>0$, the preceding bound then gives
-$\sum_{k=n}^{m-1}\eta_k\geq\varepsilon/(4LG)$. Each step in this
-interval has gradient norm at least $\varepsilon/2$, so each passage
-uses at least $(\varepsilon/2)^2\varepsilon/(4LG)$ from the finite
-progress sum. Infinitely many disjoint passages are impossible.
-If $LG=0$, the gradient is constant or zero and the same finite
-progress sum forces it to be zero. This proves
-$\|\nabla J(\theta_n)\|\to0$ almost surely.
-
-By continuity, every finite accumulation point is stationary. If the
-iterates are bounded and the stationary points in their compact closure
-are isolated, the iterates converge to one of them: there are finitely
-many such points, and successive logit increments tend to zero because
-both $\eta_n G$ and $M_{n+1}-M_n$ tend to zero. Infinitely many passages
-between separated stationary points would then give an accumulation
-point outside their neighborhoods. This argument establishes
-stationarity, without a guarantee of global optimality or lower
-ensemble loss.
-
-# When to apply a partial gradient
-
-**Accumulate as rewards arrive; update the sampling logits once per
-block.** Let $u_1(\theta_n),\ldots,u_m(\theta_n)$ be the $m$
-contributions used for one update, including their shares of the
-normalization. All are computed from the same frozen logits
-$\theta_n$. For plain ascent, distributing the scalar step size
-$\eta_n$ over the sum shows that computing a total increment and
-adding the increments separately are the same in exact arithmetic:
+If $i=b$, combine the two identical destinations. That gate has zero
+derivative. The remaining read gradient is particularly cheap:
 
 $$
-\theta_n+\eta_n\sum_{k=1}^m u_k(\theta_n)
-=\theta_n+\sum_{k=1}^m\eta_n u_k(\theta_n).
+\partial_{\beta_{bi}}\ell
+=m_{t,i}\rho_{bi}(1-\rho_{bi})(\lambda_{0,b}-\lambda_{0,i}).
 $$
 
-For example, scalar contributions $0.2$ and $-0.1$ at step size $0.5$
-give increments $0.10$ and $-0.05$, totaling $0.05$. They can be
-accumulated as they arrive, as long as sampling and scoring continue
-to read the frozen logits. Adam updates its internal moment estimates
-at each step, so two Adam steps with those contributions are different
-from one step with their sum.
+Use a shared compute gate with $C$ a learned column-stochastic matrix,
+and an unconstrained categorical emission per state. An illustrative
+initialization is $\rho=0.9$, $p=0.1$, $T=2$, $\varepsilon=10^{-3}$,
+$H=16$, with $m_0$ uniform. Initialize columns of $E$ and $C$ with small
+distinct logit perturbations. Identical emission columns would make
+every state equally useful initially and yield zero immediate transition
+gradient. These are starting choices for an experiment.
 
-**If later draws use partially updated logits, the block samples a
-different policy.** Take two independent Bernoulli draws $X_1,X_2$
-and terminal reward $r=X_1X_2$. Reward one requires both draws to be
-one. If both probabilities are $p$, the mean reward is $p^2$ and its
-logit derivative is $2p\cdot p(1-p)=2p^2(1-p)$. If a deterministic
-change sets the second probability to $q$, reward one instead occurs
-with probability $pq$. Only that outcome contributes to the
-score-weighted mean, so
+This state remembers a distribution over possible earlier bytes. It has
+no dedicated state for an ordered pair. To test pair memory, allocate a
+state for each pair $(i,j)$ and route it to $(j,b)$ on reading $b$.
+With $F=I$ this realizes a trigram predictor after warm-up. Its emission
+table has $256^3$ entries. Comparing these controls reveals whether a
+smaller learned routing model uses more than the current byte.
 
-$$
-\begin{aligned}
-\mathbb E\bigl[r((X_1-p)+(X_2-q))\bigr]
- &=\Pr(X_1=X_2=1)\bigl((1-p)+(1-q)\bigr)\\
- &=pq\bigl((1-p)+(1-q)\bigr).
-\end{aligned}
-$$
+## Cost and numerical checks
 
-For $p=1/2$ and $q=3/4$, the two answers are $0.25$ and $0.28125$.
-Using the score of each draw under the probability actually sampled
-does not restore the frozen-policy gradient. A shared RRT logit can
-be drawn many times in one block, so it stays fixed until the update.
+Let $s_B,s_F,s_E$ count nonzero entries in the active read, compute
+and emission matrices. When gradients are evaluated only on permitted
+edges, a forward and reverse pass cost
+$O(s_B+Ts_F+s_E+n(T+1)+256)$ per target. Store $O(H(T+1)n)$ forward
+values for a block, in addition to model and optimizer storage. Dense
+read matrices for every byte would require $256n^2$ entries; the
+retain-or-write design uses $256n$ logits. With dense $C,E$ and one
+compute gate at $n=256$, the example has $196\,609$ stored logits,
+including redundant diagonal read gates and softmax offsets.
 
-**Bound the effect of small additive updates.** Compare two rollouts
-from the same starting logits and setup. In one, freeze the logits;
-in the other, allow them to drift by at most $\varepsilon_n$ in
-each coordinate within block $n$. Keep the same schedules and deadline
-rule, and use each bit's actual probability in its score.
-Use the same random uniform number for each corresponding bit in
-both rollouts. With probabilities $p$ and $q$, they disagree only
-when that uniform draw falls between $p$ and $q$. The probability of
-this event is $|p-q|$. Since the sigmoid's derivative is
-$p(1-p)=1/4-(p-1/2)^2\leq1/4$, this probability is at most
-$\varepsilon_n/4$ while the histories agree. With at most $BHD$
-draws, the probability that they diverge anywhere is at most
-$BHD\varepsilon_n/4$ by the union bound.
+Use stable column normalizations and monitor the minimum probability,
+column sums, state mass and finiteness of gradients. The mixture is part
+of the model, so use it consistently during training, evaluation and
+generation. Avoid clipping just the logged probability while retaining
+the unclipped derivative.
 
-Define $C=2RBHD$ as before. On a matching history, rewards,
-baselines and masks agree, while each bit score changes by at most
-$\varepsilon_n/4$. Repeating the one-sample bound with a bit-score
-difference of $\varepsilon_n/4$ instead of one bounds the difference
-between gradient estimates by $C\varepsilon_n/4$. On divergent
-histories it is at most $2C$. The norm of the mean difference is
-at most the mean norm. Splitting that mean by the two events gives
-the upper bound
+## What repeated computation can and cannot add
 
-$$
-\frac{C\varepsilon_n}{4}
-  +2C\,\frac{BHD\varepsilon_n}{4}=O(\varepsilon_n).
-$$
+At a fixed budget the carry for byte $b$ is a single stochastic matrix
+$F^T B_b$. The readout is another, $E S_T(F)B_b$. Thus an unrestricted
+family with separate carry and output tables can precompute both.
+Repetition provides parameter sharing and a controllable depth; it
+does not by itself prove greater expressivity. If repeated applications
+of $F$ mix quickly, distinct inputs may produce nearly identical final
+states even while the early readouts remain informative.
 
-Here $O(\varepsilon_n)$ means bounded by a constant times
-$\varepsilon_n$ for fixed $B,H,D,R$. Suppose each partial step adds
-its contribution to the drifting-policy estimate scaled by the
-same $\eta_n$, so their sum is the block update. If the sum of these
-step sizes in norm is $O(\eta_n)$, then the within-block drift bound
-is $\varepsilon_n=O(\eta_n)$ too. The mean estimate's bias is then
-$O(\eta_n)$ and the step size multiplies it by a further $\eta_n$.
-For a fixed objective and diminishing steps as in the theorem, these
-$O(\eta_n^2)$ errors are summable. They add a summable term to the
-ascent inequality (the true gradient is bounded) and an absolutely
-convergent drift series to the logit path. The stationarity argument
-still applies under these conditions. This bound does not apply to
-arbitrary repeated Adam steps or to changing the block boundaries.
+For a state-dependent stop, one exact option is to make marked states
+absorbing and force a final readout at $T$. Then the last distribution
+is the distribution of the state at the first hit or the cap. Averaging
+all states scores a different mixture because a hit contributes at
+every subsequent time. A separate flag can distinguish a timeout from
+a hit. For control and computation states with different roles, see
+[backward first-hit probabilities](research/backward-stopping.md) and
+the [stopped NAND construction](research/triangular-nand.md). This
+report's fixed-depth derivation assumes no sample-dependent renormalizing
+of the number of readouts.
 
-# Experimental results
+# Numerical verification and evaluation
 
-Evaluate with frozen logits, fresh lanes, and a separate seeded
-generator on held-out next-byte targets. Measure ensemble wrong bits
-per byte, counting an abstention as eight errors, and report coverage
-alongside loss. Two simple baselines are copying the current byte and
-always emitting the training-set bitwise majority byte. Lane reward
-and ensemble loss can move differently.
+## A two-target gradient check
 
-- **Exact gradient check.** On five repeats of `aaaaab`, a pinned
-  recurrence with one stochastic matrix bit had an exact gradient of
-  $-0.185629$ reward per target per logit. Padding that program to
-  widths 2, 4, and 8, the sampled gradient's RMSE fell from
-  0.44--0.62 at 32 lanes to 0.063--0.080 at 2,048 lanes. This checks
-  one shared logit and its delayed credit.
-- **Dense periodic streams.** After 6,144 training targets, all tested
-  `aaaaab` runs still scored 0.667 wrong bits per byte, versus 0.333
-  for always predicting `a`. The best `ab` run scored 1.332, versus
-  1.000 for a constant byte. No final run predicted a `b` target
-  correctly. On `aaaaab` the individual lane reward nevertheless
-  improved.
-- **Synthetic control.** Widths 2, 4, and 8 learned the rule
-  $x_{t+1}=3x_t\bmod256$ with reboots every byte. At learning rates
-  0.03 and 0.1, each width and seed reached zero errors on 1,024
-  held-out targets from two unseen orbits.
-- **Text prediction with and without structure.** Dense small models
-  in a Wikipedia sweep reproduced the copy baseline on both validation
-  slices. A width-10 model with hand-designed routing and a trained
-  readout improved over both the copy and constant baselines on two
-  further slices. This shows useful prediction from the selected
-  input bits; it does not establish that dense training learns to
-  route the input or use longer history.
+For a reproducible check of the derivation, use states 0 and 1. Specify
+each two-state transition by its row of destination-1 probabilities;
+the other row is its complement. Start with mass $0.35$ on state 1.
+Use read rows $(0.2,0.8)$ and $(0.7,0.12)$ for two successive inputs,
+and the same compute row $(\sigma(\gamma),0.64)$ throughout. Set
+$\varepsilon=0.01$. The emission rows for the two distinct target bytes
+are $(0.16,0.4)$ and $(0.24,0.02)$; put the remaining column mass on
+a third byte. Differentiate the **sum** of both losses.
 
-These historical measurements used the trainer versions recorded in the
-[experiment log](../LOGBOOK.md), with their settings, seeds, data slices,
-and commands.
+For each $T=0,\ldots,4$ and $\gamma\in\{-2,-0.8,0.4,1.2\}$, enumerate
+the initial token, reads and compute paths. Whenever a path leaves
+source 0 on a compute step, add its destination index minus
+$\sigma(\gamma)$ to its score, including self-transitions. At each depth
+multiply the accumulated score by path mass and target emission probability.
+Average depths for each target and apply the log-loss factor. Continue
+paths from depth $T$ without conditioning on the emitted byte.
 
-# Research notes
+In a double-precision calculation over these 20 cases, the maximum
+absolute difference between this score sum and the scalar reverse
+recurrence was below $10^{-14}$. Centered finite differences of the
+two-target loss with logit step $10^{-5}$ agreed with the reverse
+derivative within $4\times10^{-11}$. These checks test the equations
+on a small example; no corpus was used.
 
-The [research notes index](research/README.md) links individual notes on
-whole-reboot-cycle and discounted fresh-start estimators, variance
-reduction, logit regularization, and model and rollout extensions.
+## Tests for an implementation
 
-# Conclusion
+1. **Enumerate a tiny machine.** Sum every depth, read choice, path and
+   emission on two or three states. Compare total mass, $p_t(y)$, the
+   score expectation, the reverse pass and centered finite differences.
+   Include a tied logit, $T=0$, a deterministic transition and a target
+   reached only by smoothing.
+2. **Check delayed credit.** Hold the first readout constant across
+   states and let the second byte distinguish them. A parameter affecting
+   only the first carry should have zero immediate gradient and nonzero
+   two-byte gradient. Compare the block calculation with a perturbation
+   that reruns both predictions from the same initial vector.
+3. **Check causality.** Replace the suffix after a given prefix. The
+   distribution already announced for that prefix must stay identical.
+   Confirm uninterrupted and resumed runs score the same targets once.
+4. **Measure predictive value.** On one fixed byte sequence compare
+   uniform, smoothed unigram, bigram, the recurrent model with $T=0$
+   and the same model with additional steps. Sweep $H$ independently.
+   Record BPB, processed bytes per second, memory and the fraction of
+   probability supplied by smoothing. Report adaptive stream scores
+   separately from frozen held-out scores with a specified warm-up.
 
-RRT couples a modular byte-state machine to a policy gradient on its
-sampled coefficients. A first-hit test makes the computation depend
-on the state; the joint score assigns delayed rewards to the draws
-that shaped it. The estimator is exact in expectation for a conditional
-block objective. The fixed-objective convergence theorem requires
-additional assumptions, and the experiments show that accurate
-gradients and reliable stopping do not by themselves yield a
-useful dense predictor.
+The proposed algorithm removes Monte Carlo variance from the conditional
+gradient. It still faces uncertainty in the stream, limited state
+capacity, nonconvex optimization and credit lost at block boundaries.
+The empirical question is whether learned retention and repeated routing
+lower held-out BPB enough to justify their cost over a bigram.
 
-# References
+# Further reading
 
-- G. H. Mealy (1955), [A Method for Synthesizing Sequential Circuits][mealy],
-  *Bell System Technical Journal* 34(5), 1045--1079.
-- R. J. Williams (1992), [Simple statistical gradient-following
-  algorithms for connectionist reinforcement learning][williams].
-- J. Schulman, N. Heess, T. Weber, and P. Abbeel (2015),
-  [Gradient Estimation Using Stochastic Computation Graphs][scg].
-- H. Robbins and D. Siegmund (1971), [A convergence theorem for non
-  negative almost supermartingales and some applications][rs].
-- S. J. Reddi, S. Kale and S. Kumar (2018),
-  [On the convergence of Adam and beyond][adam].
-
-[mealy]: https://doi.org/10.1002/j.1538-7305.1955.tb03788.x
-[williams]: https://doi.org/10.1007/BF00992696
-[scg]: https://proceedings.neurips.cc/paper_files/paper/2015/hash/de03beffeed9da5f3639a621bcab5dd4-Abstract.html
-[rs]: https://doi.org/10.1016/B978-0-12-604550-5.50015-8
-[adam]: https://openreview.net/forum?id=ryQu7f-RZ
+- R. J. Williams (1992), [Simple statistical gradient-following algorithms
+  for connectionist reinforcement learning](https://doi.org/10.1007/BF00992696):
+  the likelihood-ratio estimator.
+- J. Schulman et al. (2015), [Gradient Estimation Using Stochastic
+  Computation Graphs](https://proceedings.neurips.cc/paper_files/paper/2015/hash/de03beffeed9da5f3639a621bcab5dd4-Abstract.html):
+  credit assignment through stochastic choices.
+- T. Gneiting and A. E. Raftery (2007), [Strictly Proper Scoring Rules,
+  Prediction, and Estimation](https://doi.org/10.1198/016214506000001437):
+  why logarithmic scoring rewards calibrated distributions.
+- [Research notes](research/README.md): the supporting matrix, stopping
+  and gradient calculations and extensions to longer credit horizons.

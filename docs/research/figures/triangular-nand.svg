@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 200" width="800" height="200">
+  <title>Signed NAND in zero or one multiplication</title>
+  <desc>Test the sum of the two signed inputs. Sums minus two and zero stop immediately. Sum two gives state minus one, zero, one after multiplication, and the next test stops.</desc>
+  <rect width="800" height="200" rx="14" fill="#f6f8fc"/>
+  <path d="M195 100H230V51H270M230 100V149H270M520 51H570M520 149H570" fill="none" stroke="#496180" stroke-width="3"/>
+  <g fill="#496180"><path d="M270 44l12 7-12 7zM270 142l12 7-12 7zM570 44l12 7-12 7zM570 142l12 7-12 7z"/></g>
+  <rect x="15" y="59" width="180" height="82" rx="10" fill="#dbeafe"/>
+  <g fill="#e2e8f0"><rect x="282" y="15" width="238" height="72" rx="10"/><rect x="282" y="113" width="238" height="72" rx="10"/></g>
+  <g fill="#ccf2e5"><rect x="582" y="15" width="202" height="72" rx="10"/><rect x="582" y="113" width="202" height="72" rx="10"/></g>
+  <g font-family="Arial, sans-serif" font-size="19" text-anchor="middle" fill="#152f48">
+    <text x="105" y="94">Start (1, a, b)</text><text x="105" y="120">Test a + b ≤ 1</text>
+    <text x="401" y="45">Sum −2 or 0</text><text x="401" y="69">Keep the initial state</text>
+    <text x="401" y="143">Sum 2: multiply once</text><text x="401" y="167">(1, 1, 1) → (−1, 0, 1)</text>
+    <text x="683" y="45">Stop immediately</text><text x="683" y="69" font-weight="bold">Output +1</text>
+    <text x="683" y="143">New sum 1: stop</text><text x="683" y="167" font-weight="bold">Output −1</text>
+  </g>
+</svg>

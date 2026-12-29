@@ -1,9 +1,9 @@
 # RRT research notes
 
-The [RRT report](../report.md) derives the estimator used by the online
-trainer. It assigns credit within a buffered block, conditional on the
-state at block entry. The longer-horizon notes below ask what changes
-when rewards can depend on draws made before that block.
+The [generative report](../report.md) proposes exact byte likelihoods and
+online gradients. The [byte-state report](../byte-state-report.md) derives
+the implemented trainer's block estimator. These notes explore credit
+across blocks, variance reduction and alternative transition families.
 
 ## Credit beyond optimizer blocks
 
@@ -23,6 +23,14 @@ when rewards can depend on draws made before that block.
 
 ## Model and rollout extensions
 
+- [Next-byte gradients from products of means](next-byte-output-gradients.md):
+  compute expected REINFORCE updates exactly and derive a final-minus-average rule.
+- [Iterating an input-dependent matrix](input-matrix-powers.md):
+  relate matrix powers to branching programs and compare reusing a draw with resampling.
+- [Backward computation at a given stopping time](backward-stopping.md):
+  compute first-hit probabilities, conditional rewards, and gradients on a small control state.
+- [NAND with a stopped triangular matrix](triangular-nand.md):
+  write a signed bit with one conditional multiplication and compare input-preserving gates.
 - [Exact conditional readout](conditional-readout.md):
   enumerate the immediate reward conditional on a stopped state.
 - [Reward-conditioned adaptation](reward-conditioned-adaptation.md):

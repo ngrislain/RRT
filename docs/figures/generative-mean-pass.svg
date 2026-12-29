@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="303" viewBox="0 0 920 303">
+  <title>Mean-state recurrence at budget two</title>
+  <desc>The distribution before the input passes through the byte-conditioned read transition and two shared steps. The last state is carried. All three states are averaged, decoded into byte probabilities, and smoothed.</desc>
+  <rect width="920" height="303" rx="14" fill="#f6f9fc"/>
+  <g font-family="Arial, sans-serif" fill="#18334e" text-anchor="middle">
+    <g font-size="18" font-weight="bold">
+      <text x="110" y="38">Read byte</text><text x="367" y="38">Compute</text>
+      <text x="592" y="38">Compute</text><text x="816" y="38">Carry</text>
+    </g>
+    <path d="M80 86h122M308 86h119M533 86h119M758 86h98" fill="none" stroke="#265d8a" stroke-width="3"/>
+    <path d="M201 79l13 7-13 7zM426 79l13 7-13 7zM651 79l13 7-13 7zM855 79l13 7-13 7z" fill="#265d8a"/>
+    <g fill="#dceafb">
+      <rect x="214" y="58" width="94" height="56" rx="10"/>
+      <rect x="439" y="58" width="94" height="56" rx="10"/>
+      <rect x="664" y="58" width="94" height="56" rx="10"/>
+    </g>
+    <g font-size="22">
+      <text x="48" y="93">m(t)</text><text x="141" y="75">B</text>
+      <text x="261" y="93">u(0)</text><text x="367" y="75">F</text>
+      <text x="486" y="93">u(1)</text><text x="592" y="75">F</text>
+      <text x="711" y="93">u(2)</text><text x="844" y="119">m(t+1)</text>
+    </g>
+    <path d="M261 114v49h450v-49M486 114v77" stroke="#13735c" stroke-width="3" fill="none"/>
+    <path d="M479 189l7 13 7-13z" fill="#13735c"/>
+    <rect x="253" y="202" width="466" height="72" rx="11" fill="#ccefe4"/>
+    <text x="486" y="231" font-size="20" font-weight="bold">Mean state (u(0) + u(1) + u(2)) / 3</text>
+    <text x="486" y="256" font-size="18">Emit with E, then mix in uniform mass</text>
+    <path d="M719 238h40" stroke="#13735c" stroke-width="3"/>
+    <path d="M758 231l13 7-13 7z" fill="#13735c"/>
+    <text x="833" y="231" font-size="19">256 byte</text>
+    <text x="833" y="255" font-size="19">probabilities</text>
+  </g>
+</svg>

@@ -3,7 +3,7 @@ title: "Exact whole-reboot-cycle credit"
 lang: en
 ---
 
-The [online estimator](../report.md#proof-of-unbiasedness) treats state
+The [online estimator](../byte-state-report.md#proof-of-unbiasedness) treats state
 carried into a block as fixed. A whole-cycle estimator instead keeps
 credit for the draws from boot onward. Consider one lane at fixed
 logits $\theta$ with a fixed cap $K$ on matrix updates per byte.
@@ -48,7 +48,7 @@ polynomial grows. The
 justify differentiation through the cycle-length average. With fresh,
 independently sampled windows and reboot coins at each update, the
 estimator meets the unbiasedness and second-moment assumptions of
-the report's [stochastic ascent theorem](../report.md#a-sufficient-convergence-theorem).
+the report's [stochastic ascent theorem](../byte-state-report.md#a-sufficient-convergence-theorem).
 
 # Effective discount and reward per tick
 

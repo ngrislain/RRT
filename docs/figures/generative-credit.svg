@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="278" viewBox="0 0 920 278">
+  <title>Factor a score expectation at one transition</title>
+  <desc>The forward state and the expected cost from each destination can be computed separately. Between them is the mean of a random matrix times its own score. Summing over positions accounts for repeated uses of a logit.</desc>
+  <rect width="920" height="278" rx="15" fill="#f6f9fc"/>
+  <g font-family="Arial, sans-serif" text-anchor="middle" fill="#18334e">
+    <text x="460" y="37" font-size="21" font-weight="bold">One occurrence of a shared transition parameter</text>
+    <rect x="20" y="64" width="252" height="116" rx="12" fill="#dceafb"/>
+    <rect x="334" y="64" width="252" height="116" rx="12" fill="#ffe7b9"/>
+    <rect x="648" y="64" width="252" height="116" rx="12" fill="#ccf2e5"/>
+    <path d="M272 122h49M648 122h-49" stroke="#345d7c" stroke-width="3"/>
+    <path d="M320 115l14 7-14 7zM600 115l-14 7 14 7z" fill="#345d7c"/>
+    <g font-size="20" font-weight="bold">
+      <text x="146" y="96">Forward state</text><text x="460" y="96">Local derivative</text>
+      <text x="774" y="96">Backward value</text>
+    </g>
+    <g font-size="18">
+      <text x="146" y="129">Probability of each</text><text x="146" y="153">source before step j</text>
+      <text x="460" y="129">Average the transition</text><text x="460" y="153">times its own score</text>
+      <text x="774" y="129">Cost sensitivity at</text><text x="774" y="153">each destination</text>
+    </g>
+    <path d="M460 180v26" stroke="#345d7c" stroke-width="3"/>
+    <path d="M453 203l7 14 7-14z" fill="#345d7c"/>
+    <text x="460" y="249" font-size="20">Sum the contributions of all uses before updating the shared logit.</text>
+  </g>
+</svg>

@@ -4,7 +4,7 @@
 It buffers a block of observed bytes, lets each lane advance independently,
 and uses the resulting next-byte rewards for one optimizer update.
 For a worked derivation starting with a single Bernoulli draw, see
-[From a sampled bit to REINFORCE](report.md#from-a-sampled-bit-to-reinforce).
+[From a sampled bit to REINFORCE](byte-state-report.md#from-a-sampled-bit-to-reinforce).
 See [PPO vs. REINFORCE](ppo-vs-reinforce.md) for a comparison and a
 proposal for applying PPO to the same draws.
 
@@ -90,7 +90,7 @@ block. The baseline is an exponential moving average of past rewards;
 it cannot depend on draws in the current block. After scoring, the
 trainer updates it with the block's rewards and passes $-\widehat g$ to
 Adam. Carried byte states survive a successful block; credit stops at the
-block boundary. See the [derivation](report.md#proof-of-unbiasedness).
+block boundary. See the [derivation](byte-state-report.md#proof-of-unbiasedness).
 
 ## Run and schedule online training
 

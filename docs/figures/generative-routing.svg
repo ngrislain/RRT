@@ -1,0 +1,33 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="260" viewBox="0 0 920 260">
+  <title>Sampled and expected routing from a single source</title>
+  <desc>A token starting in state two goes to state one with probability one quarter and to state three with probability three quarters. One sample goes to state three. The average sends a quarter and three quarters to the two destinations.</desc>
+  <rect width="920" height="260" rx="14" fill="#f6f9fc"/>
+  <path d="M460 14v232" stroke="#becad7" stroke-width="2"/>
+  <g font-family="Arial, sans-serif" fill="#193451" text-anchor="middle">
+    <g font-size="21" font-weight="bold">
+      <text x="230" y="35">One draw</text><text x="690" y="35">Exact mean</text>
+    </g>
+    <path d="M118 123L303 81" stroke="#9daebe" stroke-width="3" stroke-dasharray="6 5"/>
+    <path d="M118 132L303 175" stroke="#215989" stroke-width="6"/>
+    <path d="M300 166l15 12-19 4z" fill="#215989"/>
+    <path d="M578 123L763 81" stroke="#08785e" stroke-width="3"/>
+    <path d="M578 132L763 175" stroke="#08785e" stroke-width="9"/>
+    <path d="M760 74l15 4-12 11zM760 165l15 13-19 5z" fill="#08785e"/>
+    <g fill="#d7e7f9"><circle cx="79" cy="128" r="40"/><circle cx="539" cy="128" r="40"/></g>
+    <g fill="#d2f1e6">
+      <rect x="315" y="149" width="116" height="57" rx="10"/>
+      <rect x="775" y="49" width="116" height="57" rx="10"/>
+      <rect x="775" y="149" width="116" height="57" rx="10"/>
+    </g>
+    <rect x="315" y="49" width="116" height="57" rx="10" fill="#e3e9f0"/>
+    <g font-size="19">
+      <text x="79" y="134">State 2</text><text x="539" y="134">State 2</text>
+      <text x="373" y="84">State 1</text><text x="373" y="184">State 3</text>
+      <text x="833" y="84">State 1</text><text x="833" y="184">State 3</text>
+      <text x="210" y="86">0</text><text x="210" y="184">1</text>
+      <text x="670" y="86">0.25</text><text x="670" y="184">0.75</text>
+      <text x="230" y="240">Sampled column: (0, 0, 1)</text>
+      <text x="690" y="240">Mean column: (0.25, 0, 0.75)</text>
+    </g>
+  </g>
+</svg>

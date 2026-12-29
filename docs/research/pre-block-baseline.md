@@ -3,7 +3,7 @@ title: "A variance-minimizing pre-block baseline"
 lang: en
 ---
 
-Consider the [joint block objective](../report.md#proof-of-unbiasedness).
+Consider the [joint block objective](../byte-state-report.md#proof-of-unbiasedness).
 Condition on its pre-block context $\mathcal C$ throughout. Let $F$
 be the discounted block return and $S_j$ coordinate $j$ of the
 joint score. Subtracting a pre-block constant $a$ from $F$ leaves

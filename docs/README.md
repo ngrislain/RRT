@@ -1,7 +1,9 @@
 # RRT documentation
 
-- [RRT report](report.md): the illustrated byte-state model, complete
-  block REINFORCE derivation and convergence analysis, and experiments.
+- [RRT report](report.md): proposed generative byte model, exact REINFORCE
+  by matrix expectations, online updates, generation and evaluation.
+- [Byte-state trainer report](byte-state-report.md): implemented model,
+  block REINFORCE derivation, convergence analysis and historical experiments.
 - [Research notes index](research/README.md): individual notes on long-horizon
   credit, variance reduction, and proposed training and model extensions.
 - [Architecture](architecture.md): the byte-state recurrence, Bernoulli parameters,

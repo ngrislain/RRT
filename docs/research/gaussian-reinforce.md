@@ -12,7 +12,7 @@ J(\mu,\Sigma)=\mathbb E_{\mu,\Sigma}[r(X)].
 $$
 
 The reward is fixed once $X=x$ is given. The
-[likelihood-ratio identity](../report.md#differentiating-an-expected-reward)
+[likelihood-ratio identity](../byte-state-report.md#differentiating-an-expected-reward)
 therefore differentiates the Gaussian density $p_{\mu,\Sigma}$ while
 holding $x$ fixed:
 

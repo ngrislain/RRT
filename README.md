@@ -2,8 +2,9 @@
 
 Reinforced Random Transition
 
-The [RRT report](docs/report.md) describes the model with diagrams and
-worked examples, and derives its learning rule and convergence results.
+The [RRT report](docs/report.md) proposes a generative byte model with
+exact online likelihood gradients. The CLI below implements the
+[byte-state trainer](docs/byte-state-report.md), which uses Hamming rewards.
 
 ## Train and monitor a next-byte predictor
 

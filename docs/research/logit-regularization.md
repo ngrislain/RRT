@@ -23,7 +23,7 @@ The penalized objective is bounded above whenever $J$ is, its
 gradient has Lipschitz constant at most $L+\mu$ when $J$ has
 an $L$-Lipschitz gradient, and the regularized estimate has
 bounded second moment on these iterates. The
-[stochastic ascent theorem](../report.md#a-sufficient-convergence-theorem)
+[stochastic ascent theorem](../byte-state-report.md#a-sufficient-convergence-theorem)
 then applies under its other assumptions. The penalty changes
 the objective; a [pre-block baseline](pre-block-baseline.md) changes
 the variance of the estimate for a given objective. The pathwise

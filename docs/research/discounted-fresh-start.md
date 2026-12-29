@@ -83,7 +83,7 @@ $$
 
 This bound applies to truncation from a fresh start. The error
 from conditioning on carried state is a different quantity; see
-the [two-block example](../report.md#why-the-streaming-update-needs-additional-assumptions).
+the [two-block example](../byte-state-report.md#why-the-streaming-update-needs-additional-assumptions).
 
 An unbiased alternative draws an independent horizon $U$ with
 $\Pr(U=t)=(1-\delta)\delta^t$ and returns the reward at that tick
